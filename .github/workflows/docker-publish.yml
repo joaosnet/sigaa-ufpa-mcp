@@ -1,0 +1,87 @@
+name: Publish Docker image
+
+# Publishes the server image so MCP clients can recover it after a local `docker system prune -a`:
+#   - ghcr.io/joaosnet/sigaa-ufpa-mcp  (always; uses the workflow's GITHUB_TOKEN)
+#   - docker.io/joaosnet/sigaa-ufpa-mcp (only when the DOCKERHUB_TOKEN secret is set; used by the Docker MCP catalog)
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "graphify-out/**"
+      - "assets/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-publish
+  cancel-in-progress: true
+
+env:
+  GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/sigaa-ufpa-mcp
+  DOCKERHUB_IMAGE: docker.io/joaosnet/sigaa-ufpa-mcp
+  DOCKERHUB_USERNAME: joaosnet
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check Docker Hub credentials
+        id: hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::DOCKERHUB_TOKEN secret not set - publishing to GHCR only."
+          fi
+
+      - name: Log in to Docker Hub
+        if: steps.hub.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute tags
+        id: tags
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAGS="${GHCR_IMAGE}:latest,${GHCR_IMAGE}:sha-${SHORT_SHA}"
+          if [ "${{ steps.hub.outputs.enabled }}" = "true" ]; then
+            TAGS="${TAGS},${DOCKERHUB_IMAGE}:latest,${DOCKERHUB_IMAGE}:sha-${SHORT_SHA}"
+          fi
+          echo "list=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=SIGAA UFPA MCP
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

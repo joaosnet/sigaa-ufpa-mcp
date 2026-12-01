@@ -17,6 +17,7 @@ No `.env` file is required when signing in through `abrir_login_sigaa` or `http:
 | `CHROME_HEADLESS` | `true` (`false` in Docker) | Headless locally or visible inside Docker's Xvfb/noVNC |
 | `BROWSER_TIMEOUT_MS` | `45000` | Playwright navigation timeout in milliseconds |
 | `BROWSER_IDLE_TIMEOUT_S` | `300` | Seconds without tool calls before Chromium is closed to free RAM/CPU (cookies stay in RAM, next call resumes the session). `0` disables |
+| `SIGAA_PROXY_IDLE_S` | `300` | Lazy proxy only (`proxy/sigaa_mcp_proxy.py`): seconds without MCP traffic before the container is stopped (same as `--idle`; `0` keeps it until the session ends). The manifest cache lives in `%LOCALAPPDATA%/sigaa-mcp-proxy` (or `~/.cache/sigaa-mcp-proxy`) and refreshes when the image ID changes |
 | `VNC_PASSWORD` | `sigaa` | Password for noVNC (`:6080`) and x11vnc (`:5900`) inside Docker |
 | `DOWNLOAD_PATH` | `./downloads` | Output folder for generated PDFs and CSVs |
 | `STORAGE_STATE_PATH` | `.sigaa_state/storage_state.json` | Optional cookie file (`0600`) when *"Keep session active"* is checked |
@@ -41,3 +42,20 @@ When running `docker compose up -d --build`:
 3. Pass `enviar_drive=True` to `baixar_historico_escolar`, `emitir_atestado_matricula`, or `exportar_horarios_csv`, or browse Drive images via `resource://drive-images` and `abrir_estudio_perfil`.
 
 All credential and session files (`.env`, `client_secrets.json`, `token.json`, `.sigaa_state/`) are excluded by both `.gitignore` and `.dockerignore`.
+
+## Image publishing and recovery
+
+`.github/workflows/docker-publish.yml` builds the image on every push to `main` (code changes only) and pushes it to:
+
+| Registry | Reference | Requirement |
+| :--- | :--- | :--- |
+| GitHub Container Registry | `ghcr.io/joaosnet/sigaa-ufpa-mcp:latest` (+ `sha-<commit>`) | None (workflow `GITHUB_TOKEN`). Set the package visibility to **Public** once so clients can pull without logging in |
+| Docker Hub | `docker.io/joaosnet/sigaa-ufpa-mcp:latest` (+ `sha-<commit>`) | Repository secret `DOCKERHUB_TOKEN` (Docker Hub access token with *Read & Write*). Without it the job publishes to GHCR only. This is the image the Docker MCP catalog (`catalogo_docker_sigaa_ufpa.yaml`) uses |
+
+When the local `--image` is missing (for example after `docker system prune -a`, which also deletes the build cache), the lazy proxy:
+
+1. keeps answering `initialize`/`tools/list` from the last-known manifest, so sessions open instantly;
+2. starts recovering the image in the background as soon as a session opens: `docker pull` of each `--pull` reference in order (re-tagged as `--image`), then `docker build` of `--build-context` (defaults to the repository that contains the proxy);
+3. serializes the recovery across Claude Code, Antigravity and any other session with a lock file in the cache directory, so the image is downloaded only once;
+4. sends `notifications/progress` to a waiting call and `notifications/tools/list_changed` if the recovered image exposes different tools.
+

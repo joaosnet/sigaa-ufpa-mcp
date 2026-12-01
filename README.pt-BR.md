@@ -33,14 +33,20 @@ docker compose up -d --build
 
 ### Cadastrar no Cliente MCP (`mcp_config.json`)
 
-**Sob demanda (inicia apenas quando solicitado via Docker):**
+**Sob demanda (proxy leve — nenhum container enquanto ocioso):**
 ```json
 {
   "mcpServers": {
     "sigaa-ufpa": {
-      "command": "docker",
+      "command": "uv",
       "args": [
-        "run", "-i", "--rm", "--memory", "1g",
+        "run", "--no-project", "--quiet", "python",
+        "/caminho/absoluto/para/sigaa-ufpa-mcp/proxy/sigaa_mcp_proxy.py",
+        "--image", "sigaa-ufpa-mcp:latest",
+        "--pull", "ghcr.io/joaosnet/sigaa-ufpa-mcp:latest",
+        "--pull", "docker.io/joaosnet/sigaa-ufpa-mcp:latest",
+        "--idle", "300", "--",
+        "docker", "run", "-i", "--rm", "--no-healthcheck", "--memory", "1g",
         "--entrypoint", "/app/.venv/bin/python",
         "--env-file", "/caminho/absoluto/para/sigaa-ufpa-mcp/.env",
         "-e", "MCP_TRANSPORT=stdio",
@@ -56,6 +62,10 @@ docker compose up -d --build
   }
 }
 ```
+
+*Cada sessão de cliente MCP mantém seus servidores vivos a sessão inteira. O `proxy/sigaa_mcp_proxy.py` (só biblioteca padrão do Python) responde a descoberta (`initialize`, `tools/list`...) a partir de um cache, sobe o container apenas na primeira chamada real e o encerra após `--idle` segundos sem uso: uma sessão ociosa custa ~18 MB em vez de um container de ~110 MiB. Apontar `command` direto para um Python 3.10+ em vez do `uv` economiza mais ~17 MB por sessão.*
+
+*Se uma limpeza do Docker (`docker system prune -a`) apagou a imagem, a sessão abre mesmo assim pela lista de tools em cache e o proxy recupera a imagem em segundo plano: `docker pull` de cada referência `--pull` (publicadas pelo GitHub Actions a cada push na `main`) e, se falhar, `docker build` do repositório.*
 
 *Ou utilize `"url": "http://localhost:8003/mcp"` caso execute `docker compose up -d` de forma contínua.*
 

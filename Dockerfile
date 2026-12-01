@@ -84,7 +84,9 @@ EOF
 
 EXPOSE 8003 6080 5900
 
+# HTTP mode only: stdio containers (one per MCP client session) have no port to probe, so they
+# report healthy instead of failing forever. `docker run --no-healthcheck` skips the probe entirely.
 HEALTHCHECK --interval=20s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://localhost:8003/health || exit 1
+    CMD [ "$MCP_TRANSPORT" = "stdio" ] || curl -fsS http://localhost:8003/health || exit 1
 
 ENTRYPOINT ["/app/boot.sh"]

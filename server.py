@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
+
+# Must run before `import fastmcp`: its settings are read at import time. Avoids a PyPI
+# update check (network call) and the stderr banner on every container start.
+os.environ.setdefault("FASTMCP_CHECK_FOR_UPDATES", "off")
+os.environ.setdefault("FASTMCP_SHOW_SERVER_BANNER", "false")
 
 from fastmcp import FastMCP
 from fastmcp.apps import UI_EXTENSION_ID

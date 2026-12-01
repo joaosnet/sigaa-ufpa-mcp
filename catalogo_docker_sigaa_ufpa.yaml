@@ -49,6 +49,9 @@ registry:
       - name: exportar_horarios_csv
       - name: listar_avisos_turmas
       - name: listar_disciplinas_ofertadas
+      - name: consultar_frequencia_turmas
+      - name: comparar_disciplina_semestres
+      - name: ler_turma_virtual
       - name: trocar_imagem_perfil
       - name: reiniciar_sessao
       - name: encerrar_sessao
