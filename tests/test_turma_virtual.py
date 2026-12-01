@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
-from sigaa_mcp.flows.turma_virtual import consolidar_atividades, consolidar_avisos, selecionar_turmas
+from sigaa_mcp.flows.turma_virtual import (
+    _salvar_arquivo,
+    consolidar_atividades,
+    consolidar_avisos,
+    nome_arquivo_seguro,
+    nome_do_content_disposition,
+    selecionar_turmas,
+)
 from sigaa_mcp.parsers_ava import (
     ava_secao_vazia,
     parse_ava_arquivos_html,
@@ -41,7 +48,7 @@ PRINCIPAL_HTML = """
 ARQUIVOS_HTML = """
 <div id="conteudo"><table class="listing">
 <tr><th>Título</th><th>Descrição</th><th>Tópico de Aula</th><th></th></tr>
-<tr class="linhaPar"><td>Plano de Ensino</td><td></td><td>Apresentação do Curso</td><td><a href="#"></a></td></tr>
+<tr class="linhaPar"><td>Plano de Ensino</td><td></td><td>Apresentação do Curso</td><td><a href="#" onclick="if(typeof jsfcljs == 'function'){jsfcljs(document.getElementById('formAva'),{'formAva:j_id_jsp_1_256':'formAva:j_id_jsp_1_256','id':'3142589'},'_blank');}return false"><img title="Baixar Arquivo"/></a></td></tr>
 <tr class="linhaImpar"><td>Lista 1</td><td>Exercícios</td><td>Sinais</td><td><a href="#"></a></td></tr>
 </table></div>
 """
@@ -105,6 +112,8 @@ def test_parse_arquivos_e_referencias():
         ("Plano de Ensino", "", "Apresentação do Curso"),
         ("Lista 1", "Exercícios", "Sinais"),
     ]
+    assert (arquivos[0].id_arquivo, arquivos[0].acao_jsf) == ("3142589", "formAva:j_id_jsp_1_256")
+    assert (arquivos[1].id_arquivo, arquivos[1].acao_jsf) == ("", "")
     refs = parse_ava_referencias_html(REFERENCIAS_HTML)
     assert [(r.nome, r.tipo, r.url, r.topico) for r in refs] == [
         ("Lathi, Sinais e Sistemas", "Livro", "", ""),
@@ -156,3 +165,28 @@ def test_consolidar_avisos_e_atividades():
     c1.avaliacoes = [AtividadePendente(disciplina="SS", tipo="Avaliação", titulo="P2")]
     atividades = consolidar_atividades([tarefa], [c1])
     assert [(a.tipo, a.titulo) for a in atividades] == [("Tarefa", "Lista 1"), ("Avaliação", "P2")]
+
+
+def test_nome_do_content_disposition():
+    assert nome_do_content_disposition('attachment; filename="Lista 1 - Sinais.pdf"') == "Lista 1 - Sinais.pdf"
+    # UTF-8 bytes decoded as latin-1 by the HTTP client are recovered
+    bruto = "Exercício de convolução.pdf".encode("utf-8").decode("latin-1")
+    assert nome_do_content_disposition(f'attachment; filename="{bruto}"') == "Exercício de convolução.pdf"
+    assert nome_do_content_disposition("attachment; filename*=UTF-8''S%C3%A9rie.pdf") == "Série.pdf"
+    assert nome_do_content_disposition("") == ""
+
+
+def test_nome_arquivo_seguro():
+    assert nome_arquivo_seguro('a/b:c?.pdf') == "a_b_c_.pdf"
+    assert nome_arquivo_seguro("  ") == "arquivo"
+    longo = nome_arquivo_seguro("x" * 300 + ".pdf")
+    assert len(longo) == 150 and longo.endswith(".pdf")
+
+
+def test_salvar_arquivo_nao_sobrescreve(tmp_path):
+    p1, s1 = _salvar_arquivo(tmp_path, "a.pdf", b"um", sobrescrever=False)
+    p2, s2 = _salvar_arquivo(tmp_path, "a.pdf", b"um", sobrescrever=False)
+    p3, s3 = _salvar_arquivo(tmp_path, "a.pdf", b"dois", sobrescrever=False)
+    assert (s1, s2, s3) == ("baixado", "existente", "baixado")
+    assert p1 == p2 and p3.name == "a (2).pdf"
+    assert p1.read_bytes() == b"um" and p3.read_bytes() == b"dois"

@@ -8,7 +8,14 @@ enrollment window and made the old notice/activity scans silently return zero it
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+import unicodedata
+from email.message import Message
+from pathlib import Path
 from typing import Any, Iterable, Optional
+from urllib.parse import unquote
 
 from loguru import logger
 from playwright.async_api import Page
@@ -31,7 +38,14 @@ from sigaa_mcp.parsers_ava import (
     parse_ava_topicos_html,
     parse_ava_ultima_noticia_html,
 )
-from sigaa_mcp.schemas import AtividadePendente, AvisoTurma, ConteudoTurmaVirtual, TurmaHistorica
+from sigaa_mcp.schemas import (
+    ArquivoBaixado,
+    ArquivoTurma,
+    AtividadePendente,
+    AvisoTurma,
+    ConteudoTurmaVirtual,
+    TurmaHistorica,
+)
 from sigaa_mcp.session import SigaaSessionManager, session_manager
 
 _PORTAL_PATH = "/sigaa/verPortalDiscente.do"
@@ -206,6 +220,169 @@ async def ler_turmas_virtuais_flow(
             )
         await page.goto(f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms)
         return resultados
+
+
+# ---------------------------------------------------------------------------- download de arquivos
+_FORM_JS = """() => {
+    const f = document.getElementById('formAva');
+    if (!f) return null;
+    const data = {};
+    for (const el of Array.from(f.elements)) {
+        if (!el.name || el.disabled) continue;
+        const t = (el.type || '').toLowerCase();
+        if (['submit', 'button', 'image', 'file', 'reset'].includes(t)) continue;
+        if ((t === 'checkbox' || t === 'radio') && !el.checked) continue;
+        data[el.name] = el.value;
+    }
+    return { action: f.action, data };
+}"""
+_INVALID_FS_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def nome_arquivo_seguro(nome: str, max_len: int = 150) -> str:
+    """Make a file name safe for Windows/Linux file systems while keeping accents."""
+    nome = unicodedata.normalize("NFC", nome or "").strip()
+    nome = _INVALID_FS_CHARS.sub("_", nome)
+    nome = re.sub(r"\s+", " ", nome).strip(" .") or "arquivo"
+    if len(nome) > max_len:
+        stem, dot, ext = nome.rpartition(".")
+        nome = (stem[: max_len - len(ext) - 1] + dot + ext) if dot and len(ext) <= 8 else nome[:max_len]
+    return nome
+
+
+def nome_do_content_disposition(header: str) -> str:
+    """Extract the file name from a Content-Disposition header (RFC 6266 and SIGAA's latin-1 quirks)."""
+    if not header:
+        return ""
+    msg = Message()
+    msg["content-disposition"] = header
+    nome = msg.get_filename() or ""
+    if not nome:
+        m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", header, re.I)
+        nome = unquote(m.group(1)) if m else ""
+    try:  # raw header bytes may arrive decoded as latin-1; recover UTF-8 names when that is what SIGAA sent
+        nome = nome.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        pass
+    return nome.strip()
+
+
+async def _baixar_arquivo_unlocked(page: Page, arquivo: ArquivoTurma) -> tuple[bytes, str]:
+    """Replay the 'Baixar Arquivo' JSF command link as a POST that shares the page cookies.
+
+    ``page.request`` leaves the AVA page (and its ViewState) untouched, so every file of the
+    listing can be fetched without re-opening the section.
+    """
+    form = await page.evaluate(_FORM_JS)
+    if not form:
+        raise RuntimeError("Formulário 'formAva' não encontrado na página de Arquivos.")
+    data = dict(form["data"])
+    data[arquivo.acao_jsf] = arquivo.acao_jsf
+    data["id"] = arquivo.id_arquivo
+    resp = await page.request.post(form["action"], form=data, timeout=max(settings.browser_timeout_ms, 120000))
+    if not resp.ok:
+        raise RuntimeError(f"HTTP {resp.status} ao baixar '{arquivo.titulo}'.")
+    headers = resp.headers
+    corpo = await resp.body()
+    disposition = headers.get("content-disposition", "")
+    if not disposition and "text/html" in headers.get("content-type", ""):
+        raise RuntimeError("O SIGAA devolveu uma página HTML em vez do arquivo (sessão expirada ou arquivo removido).")
+    return corpo, nome_do_content_disposition(disposition)
+
+
+def _salvar_arquivo(pasta: Path, nome: str, corpo: bytes, sobrescrever: bool) -> tuple[Path, str]:
+    """Write ``corpo`` under ``pasta``; never clobber a different existing file unless asked to."""
+    pasta.mkdir(parents=True, exist_ok=True)
+    destino = pasta / nome
+    if destino.exists() and not sobrescrever:
+        if hashlib.sha256(destino.read_bytes()).hexdigest() == hashlib.sha256(corpo).hexdigest():
+            return destino, "existente"
+        stem, suffix = destino.stem, destino.suffix
+        n = 2
+        while destino.exists():
+            destino = pasta / f"{stem} ({n}){suffix}"
+            n += 1
+    destino.write_bytes(corpo)
+    return destino, "baixado"
+
+
+async def baixar_arquivos_turmas_flow(
+    disciplina: Optional[str] = None,
+    semestre: Optional[str] = None,
+    destino: Optional[str] = None,
+    filtro_titulo: Optional[str] = None,
+    sobrescrever: bool = False,
+    limite_turmas: int = 10,
+    ctx: Any = None,
+    session: Optional[SigaaSessionManager] = None,
+) -> list[ArquivoBaixado]:
+    """Download every file listed in 'Arquivos' of the selected turmas virtuais.
+
+    Files go to ``<destino>/<semestre>/<nome original>`` (default destino:
+    ``DOWNLOAD_PATH/turmas/<disciplina>``) and a ``_manifest_sigaa.json`` with título, tópico and
+    sha256 of each file is written next to them.
+    """
+    mgr = session or session_manager
+    base = Path(destino).expanduser() if destino else None
+    filtro = normalize_text(filtro_titulo) if filtro_titulo else ""
+    resultados: list[ArquivoBaixado] = []
+    async with mgr.lock:
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
+        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre)
+        selecionadas = selecionadas[: max(1, limite_turmas)]
+        for t_idx, turma in enumerate(selecionadas):
+            await _report(
+                ctx, t_idx + 1, len(selecionadas) + 1, f"Baixando arquivos de {turma.disciplina} ({turma.semestre})..."
+            )
+            raiz = base or settings.download_dir / "turmas" / nome_arquivo_seguro(turma.disciplina)
+            pasta = raiz / (turma.semestre or "sem_semestre")
+            if not await _abrir_turma_virtual(page, turma.front_end_id) or not await _ir_para_secao(
+                page, turma, "arquivos"
+            ):
+                resultados.append(
+                    ArquivoBaixado(
+                        semestre=turma.semestre,
+                        disciplina=turma.disciplina,
+                        titulo="(turma)",
+                        status="erro",
+                        erro="Seção 'Arquivos' indisponível nesta turma.",
+                    )
+                )
+                continue
+            da_turma: list[ArquivoBaixado] = []
+            for arq in parse_ava_arquivos_html(await page.content()):
+                if filtro and filtro not in normalize_text(f"{arq.titulo} {arq.descricao} {arq.topico}"):
+                    continue
+                item = ArquivoBaixado(
+                    semestre=turma.semestre,
+                    disciplina=turma.disciplina,
+                    titulo=arq.titulo,
+                    topico=arq.topico,
+                    id_arquivo=arq.id_arquivo,
+                )
+                da_turma.append(item)
+                if not (arq.id_arquivo and arq.acao_jsf):
+                    item.status, item.erro = "erro", "Link de download não encontrado na listagem."
+                    continue
+                try:
+                    corpo, nome = await _baixar_arquivo_unlocked(page, arq)
+                    nome = nome_arquivo_seguro(nome or f"{arq.titulo}_{arq.id_arquivo}")
+                    caminho, status = _salvar_arquivo(pasta, nome, corpo, sobrescrever)
+                    item.nome_arquivo, item.caminho, item.status = caminho.name, str(caminho), status
+                    item.tamanho_bytes, item.sha256 = len(corpo), hashlib.sha256(corpo).hexdigest()
+                except Exception as exc:
+                    logger.warning(f"Falha ao baixar '{arq.titulo}' ({turma.semestre}): {exc}")
+                    item.status, item.erro = "erro", str(exc)[:200]
+            resultados.extend(da_turma)
+            if pasta.exists():
+                (pasta / "_manifest_sigaa.json").write_text(
+                    json.dumps([r.model_dump(mode="json") for r in da_turma], ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+        await page.goto(
+            f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms
+        )
+    return resultados
 
 
 def _dedup(itens: list, key) -> list:

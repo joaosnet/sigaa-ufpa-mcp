@@ -13,6 +13,8 @@ from sigaa_mcp.schemas import ArquivoTurma, AvisoTurma, MaterialTopico, Referenc
 
 _PERIODO_RE = re.compile(r"\((\d{2}/\d{2}/\d{4}\s*-\s*\d{2}/\d{2}/\d{4})\)")
 _DATA_HORA_RE = re.compile(r"(\d{2}/\d{2}/\d{4}(?:\s+\d{2}:\d{2})?)")
+_JSF_PARAMS_RE = re.compile(r"jsfcljs\([^,]+,\s*\{(.*?)\}")
+_JSF_PAIR_RE = re.compile(r"'([^']+)'\s*:\s*'([^']*)'")
 _VAZIO_MARKERS = ("NENHUM ITEM FOI ENCONTRADO", "NENHUMA NOTICIA", "NENHUM FORUM")
 
 
@@ -132,18 +134,32 @@ def parse_ava_noticia_view_html(html: str) -> tuple[str, str, str]:
     return titulo, data, texto
 
 
+def parse_jsf_link_params(onclick: str) -> dict[str, str]:
+    """Extract the request parameters a JSF ``jsfcljs(form, {...})`` command link would submit."""
+    m = _JSF_PARAMS_RE.search(onclick or "")
+    return dict(_JSF_PAIR_RE.findall(m.group(1))) if m else {}
+
+
 def parse_ava_arquivos_html(html: str) -> list[ArquivoTurma]:
-    """Parse 'Arquivos' listing (Título | Descrição | Tópico de Aula)."""
+    """Parse 'Arquivos' listing (Título | Descrição | Tópico de Aula | download link)."""
     out: list[ArquivoTurma] = []
     for tds in _data_rows(_root(html)):
         cells = [_text(td) for td in tds]
         if not cells or not cells[0]:
             continue
+        id_arquivo = acao = ""
+        link = next((a for td in tds for a in td.find_all("a", onclick=True) if "jsfcljs" in a["onclick"]), None)
+        if link is not None:
+            params = parse_jsf_link_params(link["onclick"])
+            id_arquivo = params.pop("id", "")
+            acao = next(iter(params), "")
         out.append(
             ArquivoTurma(
                 titulo=cells[0],
                 descricao=cells[1] if len(cells) > 1 else "",
                 topico=cells[2] if len(cells) > 2 else "",
+                id_arquivo=id_arquivo,
+                acao_jsf=acao,
             )
         )
     return out
