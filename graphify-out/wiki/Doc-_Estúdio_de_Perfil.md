@@ -1,10 +1,10 @@
-# Documentação Técnica em Espanhol
+# Doc: Estúdio de Perfil
 
-> 1 nodes
+> 1 nodes · cohesion 1.00
 
 ## Key Concepts
 
-- **Documentación Técnica — SIGAA UFPA MCP** (0 connections) — `docs/es.md`
+- **PerfilDiscenteApp** (0 connections) — `docs/tools-and-apps.md`
 
 ## Relationships
 
@@ -12,7 +12,7 @@
 
 ## Source Files
 
-- `docs/es.md`
+- `docs/tools-and-apps.md`
 
 ## Audit Trail
 

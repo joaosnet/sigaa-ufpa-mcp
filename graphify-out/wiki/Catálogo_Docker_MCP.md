@@ -1,6 +1,6 @@
 # Catálogo Docker MCP
 
-> 31 nodes
+> 31 nodes · cohesion 0.06
 
 ## Key Concepts
 

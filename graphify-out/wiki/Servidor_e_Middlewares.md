@@ -1,56 +1,54 @@
 # Servidor e Middlewares
 
-> 45 nodes
+> 21 nodes · cohesion 0.11
 
 ## Key Concepts
 
-- **server.py** (42 connections) — `server.py`
-- **test_mcp_server.py** (12 connections) — `tests/test_mcp_server.py`
-- **create_mcp_server()** (9 connections) — `server.py`
-- **register_prompts()** (8 connections) — `sigaa_mcp/prompts.py`
-- **asyncio** (7 connections)
-- **AppOnlyVisibilityMiddleware** (5 connections) — `server.py`
-- **.on_list_tools()** (4 connections) — `server.py`
-- **_background_http_warmup()** (4 connections) — `server.py`
+- **server.py** (39 connections) — `server.py`
+- **create_mcp_server()** (6 connections) — `server.py`
 - **server_lifespan()** (4 connections) — `server.py`
-- **test_resources_and_path_traversal_guard()** (4 connections) — `tests/test_mcp_server.py`
-- **prompts.py** (4 connections) — `sigaa_mcp/prompts.py`
-- **test_visual_login_auto_card_when_logged_out()** (3 connections) — `tests/test_mcp_server.py`
+- **_background_http_warmup()** (3 connections) — `server.py`
 - **FastMCP** (3 connections)
-- **invalidate_response_cache()** (2 connections) — `server.py`
-- **test_cache_invalidation_on_session_change()** (2 connections) — `tests/test_mcp_server.py`
-- **test_mcp_surface_and_zero_password_exposure()** (2 connections) — `tests/test_mcp_server.py`
-- **MonkeyPatch** (2 connections)
-- **FastMCP** (2 connections)
 - **fastmcp_tools_base** (2 connections)
+- **invalidate_response_cache()** (2 connections) — `server.py`
+- **contextlib** (1 connections)
+- **fastmcp_apps** (1 connections)
+- **fastmcp_apps_config** (1 connections)
+- **fastmcp_server_middleware** (1 connections)
+- **fastmcp_server_middleware_caching** (1 connections)
+- **fastmcp_server_middleware_error_handling** (1 connections)
+- **fastmcp_server_middleware_response_limiting** (1 connections)
+- **fastmcp_server_middleware_timing** (1 connections)
+- **key_value_aio_stores_memory** (1 connections)
 - **main()** (1 connections) — `server.py`
-- **auditar_integralizacao_curricular()** (1 connections) — `sigaa_mcp/prompts.py`
-- **briefing_semana_academica()** (1 connections) — `sigaa_mcp/prompts.py`
-- **planejar_matricula_semestre()** (1 connections) — `sigaa_mcp/prompts.py`
-- **CallNext** (1 connections)
-- **Middleware** (1 connections)
-- *... and 20 more nodes in this community*
+- **SIGAA UFPA MCP Server — FastMCP 4.1 + FastMCP Apps + Visual Login + Zero…** (1 connections) — `server.py`
+- **Construct and wire the complete FastMCP 4.1 server instance.** (1 connections) — `server.py`
+- **Purge all cached tool responses whenever login, vínculo switch, logout, or…** (1 connections) — `server.py`
+- **Optional non-blocking session warmup in HTTP/Docker mode when credentials or…** (1 connections) — `server.py`
 
 ## Relationships
 
-- [Apps MCP e UI de Autenticação](Apps_MCP_e_UI_de_Autenticação.md) (12 shared connections)
-- [Login SIGAA e Portal Web](Login_SIGAA_e_Portal_Web.md) (7 shared connections)
-- [Recursos MCP](Recursos_MCP.md) (4 shared connections)
-- [Configuração e Logging em Stderr](Configuração_e_Logging_em_Stderr.md) (4 shared connections)
-- [Erros de Sessão e Reinício](Erros_de_Sessão_e_Reinício.md) (3 shared connections)
-- [Ciclo de Vida Ocioso do Navegador](Ciclo_de_Vida_Ocioso_do_Navegador.md) (2 shared connections)
+- [Parsers do AVA](Parsers_do_AVA.md) (4 shared connections)
+- [Dependências FastMCP das Tools](Dependências_FastMCP_das_Tools.md) (4 shared connections)
+- [Configuração e Logging em Stderr](Configuração_e_Logging_em_Stderr.md) (3 shared connections)
+- [App Explorador de Turmas](App_Explorador_de_Turmas.md) (2 shared connections)
+- [Sessão Playwright e Desligamento Ocioso](Sessão_Playwright_e_Desligamento_Ocioso.md) (2 shared connections)
+- [Login Web e Autenticação](Login_Web_e_Autenticação.md) (2 shared connections)
+- [Middleware de Visibilidade de Apps](Middleware_de_Visibilidade_de_Apps.md) (2 shared connections)
+- [Schemas e Componentes de UI](Schemas_e_Componentes_de_UI.md) (1 shared connections)
+- [App Painel Acadêmico e Tools](App_Painel_Acadêmico_e_Tools.md) (1 shared connections)
+- [Prompts MCP](Prompts_MCP.md) (1 shared connections)
 - [Helpers de Configuração do Drive](Helpers_de_Configuração_do_Drive.md) (1 shared connections)
+- [App de Login Visual](App_de_Login_Visual.md) (1 shared connections)
 
 ## Source Files
 
 - `server.py`
-- `sigaa_mcp/prompts.py`
-- `tests/test_mcp_server.py`
 
 ## Audit Trail
 
-- EXTRACTED: 89 (99%)
-- INFERRED: 1 (1%)
+- EXTRACTED: 48 (98%)
+- INFERRED: 1 (2%)
 - AMBIGUOUS: 0 (0%)
 
 ---

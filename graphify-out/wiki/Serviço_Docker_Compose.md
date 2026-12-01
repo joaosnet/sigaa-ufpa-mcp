@@ -1,6 +1,6 @@
 # Serviço Docker Compose
 
-> 22 nodes
+> 22 nodes · cohesion 0.09
 
 ## Key Concepts
 

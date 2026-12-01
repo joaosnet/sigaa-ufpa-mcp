@@ -1,149 +1,174 @@
-# Graph Report - sigaa-ufpa-mcp  (2026-11-22)
+# Graph Report - sigaa-ufpa-mcp  (2026-12-01)
 
 ## Corpus Check
-- Corpus is ~26,726 words - fits in a single context window. You may not need a graph.
+- Corpus is ~34,491 words - fits in a single context window. You may not need a graph.
 
 ## Summary
-- 560 nodes · 1375 edges · 28 communities (15 shown, 13 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 103 edges (avg confidence: 0.91)
-- Token cost: 14,461 input · 2,034 output
+- 768 nodes · 1773 edges · 37 communities (19 shown, 18 thin omitted)
+- Extraction: 92% EXTRACTED · 8% INFERRED · 0% AMBIGUOUS · INFERRED: 136 edges (avg confidence: 0.91)
+- Token cost: 30,104 input · 5,238 output
 
 ## Community Hubs (Navigation)
-- Fluxos Acadêmicos e Parsers
-- Erros de Sessão e Reinício
-- Configurações de Runtime
-- Frequência e Comparativo entre Semestres
-- Login SIGAA e Portal Web
-- Ciclo de Vida Ocioso do Navegador
-- Servidor e Middlewares
-- Configuração e Logging em Stderr
-- Serviço Google Drive
-- Apps MCP e UI de Autenticação
-- Atualização de Foto de Perfil
-- App Painel Acadêmico
-- App Explorador de Turmas
-- Helpers de Configuração do Drive
-- Recursos MCP
-- Configuração de Deploy FastMCP
-- Configuração do Cliente MCP Local
-- Metadados do Projeto
+- Turma Virtual e Avisos/Atividades
+- Parsers, Frequência e Comparativo
+- App Painel Acadêmico e Tools
+- Proxy Docker Sob Demanda
+- Workflow de Publicação da Imagem
+- Testes do Proxy
+- Sessão Playwright e Desligamento Ocioso
+- Login Web e Autenticação
 - Catálogo Docker MCP
+- App Explorador de Turmas
+- Schemas e Componentes de UI
+- Parsers do AVA
 - Serviço Docker Compose
+- Servidor e Middlewares
+- Dependências FastMCP das Tools
+- Configuração e Logging em Stderr
+- Helpers de Configuração do Drive
+- App de Login Visual
+- Serviço Google Drive
+- Configuração de Deploy FastMCP
+- Middleware de Visibilidade de Apps
 - Documentação e Visão Geral
-- Documentação Técnica em Espanhol
+- Prompts MCP
+- Configurações de Runtime
+- Apps Interativos na Documentação
+- App Estúdio de Perfil
+- Configuração do Cliente MCP Local
+- Demo Animada
 - Documentação Técnica em Português
+- Doc: Explorador de Turmas
+- Doc: Estúdio de Perfil
+- Metadados do Projeto
 
 ## God Nodes (most connected - your core abstractions)
-1. `SigaaSessionManager` - 56 edges
-2. `register_tools()` - 38 edges
-3. `ensure_authenticated_portal()` - 32 edges
-4. `build_dual_tool_result()` - 27 edges
-5. `clean_ws()` - 23 edges
-6. `parse_portal_discente()` - 22 edges
-7. `GoogleDriveService` - 20 edges
-8. `listar_disciplinas_ofertadas_flow()` - 20 edges
-9. `normalize_text()` - 20 edges
-10. `EstadoSessao` - 19 edges
+1. `SigaaSessionManager` - 51 edges
+2. `LazyProxy` - 30 edges
+3. `ensure_authenticated_portal()` - 25 edges
+4. `register_tools()` - 23 edges
+5. `clean_ws()` - 21 edges
+6. `GoogleDriveService` - 20 edges
+7. `AvisoTurma` - 19 edges
+8. `EstadoSessao` - 19 edges
+9. `parse_portal_discente()` - 17 edges
+10. `sigaa-ufpa` - 17 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `fake_auth()` --calls--> `EstadoSessao`  [EXTRACTED]
-  tests/test_web_login.py → sigaa_mcp/schemas.py
-- `fake_logout()` --calls--> `EstadoSessao`  [EXTRACTED]
-  tests/test_web_login.py → sigaa_mcp/schemas.py
-- `test_login_and_logout_post_with_csrf()` --uses--> `EstadoSessao`  [INFERRED]
-  tests/test_web_login.py → sigaa_mcp/schemas.py
-- `create_mcp_server()` --calls--> `register_tools()`  [EXTRACTED]
-  server.py → sigaa_mcp/tools.py
-- `create_mcp_server()` --calls--> `register_resources()`  [EXTRACTED]
-  server.py → sigaa_mcp/resources.py
+- `test_image_unrecoverable_has_clear_error()` --uses--> `ImageUnavailableError`  [INFERRED]
+  tests/test_proxy.py → proxy/sigaa_mcp_proxy.py
+- `_mgr()` --uses--> `ImageManager`  [INFERRED]
+  tests/test_proxy.py → proxy/sigaa_mcp_proxy.py
+- `_proxy()` --uses--> `LazyProxy`  [INFERRED]
+  tests/test_proxy.py → proxy/sigaa_mcp_proxy.py
+- `test_backend_unavailable_reports_error()` --uses--> `LazyProxy`  [INFERRED]
+  tests/test_proxy.py → proxy/sigaa_mcp_proxy.py
+- `test_call_reports_unrecoverable_image()` --uses--> `LazyProxy`  [INFERRED]
+  tests/test_proxy.py → proxy/sigaa_mcp_proxy.py
 
 ## Import Cycles
 - None detected.
 
 ## Hyperedges (group relationships)
-- **SIGAA UFPA MCP Interactive Apps** — sigaa_mcp_apps_autenticacaosigaaapp, sigaa_mcp_apps_painelacademicoapp, sigaa_mcp_apps_exploradorturmasapp, sigaa_mcp_apps_perfildiscenteapp [EXTRACTED 1.00]
+- **FastMCP Interactive Apps** — autenticacao_sigaa_app, painel_academico_app, explorador_turmas_app, perfil_discente_app [EXTRACTED 1.00]
 
-## Communities (28 total, 13 thin omitted)
+## Communities (37 total, 18 thin omitted)
 
-### Community 0 - "Fluxos Acadêmicos e Parsers"
-Cohesion: 0.06
-Nodes (38): AtestadoResumo, AtividadePendente, AvisoTurma, HistoricoResumo, PerfilDiscenteResumo, TurmaMatriculada, emitir_atestado_matricula_flow(), parse_atestado_html() (+30 more)
+### Community 0 - "Turma Virtual e Avisos/Atividades"
+Cohesion: 0.05
+Nodes (44): carregar_todas_turmas_unlocked(), consolidar_atividades(), consolidar_avisos(), _dedup(), _ir_para_secao(), _ler_noticias_unlocked(), ler_turma_unlocked(), ler_turmas_virtuais_flow() (+36 more)
 
-### Community 2 - "Frequência e Comparativo entre Semestres"
+### Community 1 - "Parsers, Frequência e Comparativo"
+Cohesion: 0.05
+Nodes (41): _abrir_turma_virtual(), anexar_frequencia_ao_boletim(), _buscar_turmas_componente_unlocked(), comparar_disciplina_semestres_flow(), consultar_frequencia_turmas_flow(), _goto(), _ler_frequencias_unlocked(), _resolver_disciplina() (+33 more)
+
+### Community 2 - "App Painel Acadêmico e Tools"
+Cohesion: 0.05
+Nodes (26): abrir_painel_academico(), emitir_atestado_ui(), emitir_historico_ui(), filtrar_notas_ui(), authenticate_with_credentials(), _bypass_intermediate_screens(), _click_vinculo_on_page(), ensure_authenticated_portal() (+18 more)
+
+### Community 3 - "Proxy Docker Sob Demanda"
 Cohesion: 0.07
-Nodes (29): CargaHorariaItem, ChoqueHorario, ComparativoDisciplina, DisciplinaOfertada, FrequenciaTurma, HorariosExportadosResumo, IndiceAcademico, NotaDisciplina (+21 more)
+Nodes (11): Backend, default_cache_dir(), _docker(), image_id(), ImageManager, ImageUnavailableError, LazyProxy, progress() (+3 more)
 
-### Community 3 - "Login SIGAA e Portal Web"
-Cohesion: 0.08
-Nodes (26): EstadoSessao, authenticate_with_credentials(), select_vinculo(), login_route(), login_vinculo_route(), ensure_authenticated_portal(), _bypass_intermediate_screens(), _click_vinculo_on_page() (+18 more)
+### Community 4 - "Workflow de Publicação da Imagem"
+Cohesion: 0.05
+Nodes (38): concurrency, cancel-in-progress, group, env, DOCKERHUB_IMAGE, DOCKERHUB_TOKEN, DOCKERHUB_USERNAME, GHCR_IMAGE (+30 more)
 
-### Community 4 - "Ciclo de Vida Ocioso do Navegador"
-Cohesion: 0.06
-Nodes (6): _ActivityLock, SigaaSessionManager, short_idle(), test_activity_postpones_shutdown(), test_browser_closes_when_idle_and_reopens(), test_idle_disabled()
+### Community 5 - "Testes do Proxy"
+Cohesion: 0.13
+Nodes (22): main(), send(), Collector, FakeDocker, _mgr(), _proxy(), starts(), test_backend_crash_returns_error() (+14 more)
 
-### Community 5 - "Servidor e Middlewares"
-Cohesion: 0.06
-Nodes (10): AppOnlyVisibilityMiddleware, create_mcp_server(), _background_http_warmup(), invalidate_response_cache(), server_lifespan(), register_prompts(), test_cache_invalidation_on_session_change(), test_mcp_surface_and_zero_password_exposure() (+2 more)
+### Community 6 - "Sessão Playwright e Desligamento Ocioso"
+Cohesion: 0.09
+Nodes (9): _ActivityLock, short_idle(), test_activity_postpones_shutdown(), test_browser_closes_when_idle_and_reopens(), test_idle_disabled(), test_cache_invalidation_on_session_change(), test_mcp_surface_and_zero_password_exposure(), test_resources_and_path_traversal_guard() (+1 more)
 
-### Community 8 - "Configuração e Logging em Stderr"
-Cohesion: 0.16
-Nodes (5): _InterceptHandler, _resolve_download_dir(), configure_stderr_logging(), _env_bool(), _parse_timeout_ms()
+### Community 7 - "Login Web e Autenticação"
+Cohesion: 0.11
+Nodes (14): logout_sigaa(), EstadoSessao, _esc(), _parse_form_urlencoded(), register_web_routes(), login_route(), login_vinculo_route(), logout_route() (+6 more)
 
-### Community 1 - "Apps MCP e UI de Autenticação"
-Cohesion: 0.07
-Nodes (32): logout_sigaa(), build_atestado_prefab_app(), build_atividades_prefab_app(), build_auth_prefab_app(), build_avisos_prefab_app(), build_historico_prefab_app(), build_horarios_prefab_app(), build_notas_prefab_app() (+24 more)
-
-### Community 10 - "Atualização de Foto de Perfil"
-Cohesion: 0.24
-Nodes (3): trocar_imagem_perfil_flow(), _detect_image_extension(), _resolve_profile_image()
-
-### Community 16 - "App Painel Acadêmico"
-Cohesion: 0.33
-Nodes (4): abrir_painel_academico(), emitir_atestado_ui(), emitir_historico_ui(), filtrar_notas_ui()
-
-### Community 17 - "App Explorador de Turmas"
-Cohesion: 0.33
-Nodes (4): abrir_explorador_turmas(), buscar_ofertas_ui(), exportar_csv_ui(), _format_oferta_rows()
-
-### Community 12 - "Helpers de Configuração do Drive"
-Cohesion: 0.24
-Nodes (3): get_drive_config(), is_drive_configured(), resource_status_init()
-
-### Community 13 - "Configuração de Deploy FastMCP"
-Cohesion: 0.18
-Nodes (10): deployment, host, log_level, port, transport, $schema, source, entrypoint (+2 more)
-
-### Community 6 - "Catálogo Docker MCP"
+### Community 8 - "Catálogo Docker MCP"
 Cohesion: 0.06
 Nodes (30): description, displayName, category, license, owner, tags, name, registry (+22 more)
 
-### Community 7 - "Serviço Docker Compose"
+### Community 9 - "App Explorador de Turmas"
+Cohesion: 0.09
+Nodes (12): abrir_explorador_turmas(), buscar_ofertas_ui(), exportar_csv_ui(), _format_oferta_rows(), exportar_horarios_csv_flow(), listar_disciplinas_ofertadas_flow(), _match_select_option(), register_tools() (+4 more)
+
+### Community 10 - "Schemas e Componentes de UI"
+Cohesion: 0.11
+Nodes (15): AtestadoResumo, DisciplinaOfertada, HistoricoResumo, HorariosExportadosResumo, ResultadoTrocaPerfil, build_atestado_prefab_app(), build_atividades_prefab_app(), build_auth_prefab_app() (+7 more)
+
+### Community 12 - "Serviço Docker Compose"
 Cohesion: 0.09
 Nodes (21): context, dockerfile, interval, retries, start_period, test, timeout, networks (+13 more)
 
-### Community 14 - "Documentação e Visão Geral"
-Cohesion: 0.29
-Nodes (4): Architecture, Security & Testing, Configuration & Optional Integrations, FastMCP Apps, Tools, Prompts & Resources, SIGAA UFPA MCP Demo
+### Community 13 - "Servidor e Middlewares"
+Cohesion: 0.11
+Nodes (4): _background_http_warmup(), create_mcp_server(), invalidate_response_cache(), server_lifespan()
+
+### Community 15 - "Configuração e Logging em Stderr"
+Cohesion: 0.17
+Nodes (5): configure_stderr_logging(), _env_bool(), _InterceptHandler, _parse_timeout_ms(), _resolve_download_dir()
+
+### Community 16 - "Helpers de Configuração do Drive"
+Cohesion: 0.17
+Nodes (5): get_drive_config(), is_drive_configured(), register_resources(), resource_drive_images(), resource_status_init()
+
+### Community 17 - "App de Login Visual"
+Cohesion: 0.26
+Nodes (6): abrir_login_sigaa(), autenticar_credenciais_ui(), build_login_required_tool_result(), encerrar_sessao_ui(), selecionar_vinculo_ui(), build_dual_tool_result()
+
+### Community 19 - "Configuração de Deploy FastMCP"
+Cohesion: 0.18
+Nodes (10): deployment, host, log_level, port, transport, $schema, source, entrypoint (+2 more)
+
+### Community 21 - "Documentação e Visão Geral"
+Cohesion: 0.25
+Nodes (4): Architecture, Security & Testing, Configuration & Drive, Apps, Tools & Prompts, SIGAA UFPA MCP
+
+### Community 24 - "Apps Interativos na Documentação"
+Cohesion: 0.50
+Nodes (4): AutenticacaoSigaaApp, Documentación Técnica (ES), PainelAcademicoApp, SigaaSessionManager
 
 ## Knowledge Gaps
-- **6 isolated node(s):** `uv`, `sigaa-ufpa-mcp`, `Configuration & Optional Integrations`, `SIGAA UFPA MCP Demo`, `Documentación Técnica — SIGAA UFPA MCP` (+1 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 253 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **13 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **9 isolated node(s):** `uv`, `sigaa-ufpa-mcp`, `SIGAA UFPA MCP Demo`, `Documentación Técnica (ES)`, `Documentação Técnica (PT-BR)` (+4 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 331 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **18 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `SigaaSessionManager` connect `Ciclo de Vida Ocioso do Navegador` to `Fluxos Acadêmicos e Parsers`, `Apps MCP e UI de Autenticação`, `Frequência e Comparativo entre Semestres`, `Login SIGAA e Portal Web`, `Atualização de Foto de Perfil`, `Erros de Sessão e Reinício`?**
-  _High betweenness centrality (0.122) - this node is a cross-community bridge._
-- **Are the 23 inferred relationships involving `SigaaSessionManager` (e.g. with `authenticate_with_credentials()` and `ensure_authenticated_portal()`) actually correct?**
-  _`SigaaSessionManager` has 23 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `uv`, `sigaa-ufpa-mcp`, `Configuration & Optional Integrations` to the rest of the system?**
-  _6 weakly-connected nodes found - possible documentation gaps or missing edges._
-- **Should `Fluxos Acadêmicos e Parsers` be split into smaller, more focused modules?**
-  _Cohesion score 0.05877742946708464 - nodes in this community are weakly interconnected._
-- **Why does `GoogleDriveService` connect `Serviço Google Drive` to `Fluxos Acadêmicos e Parsers`, `Atualização de Foto de Perfil`, `Helpers de Configuração do Drive`, `Recursos MCP`?**
-  _High betweenness centrality (0.039) - this node is a cross-community bridge._
-- **Should `Frequência e Comparativo entre Semestres` be split into smaller, more focused modules?**
-  _Cohesion score 0.06666666666666667 - nodes in this community are weakly interconnected._
-- **Why does `register_tools()` connect `Apps MCP e UI de Autenticação` to `Fluxos Acadêmicos e Parsers`, `Frequência e Comparativo entre Semestres`, `Erros de Sessão e Reinício`, `Servidor e Middlewares`?**
-  _High betweenness centrality (0.035) - this node is a cross-community bridge._
+- **Why does `SigaaSessionManager` connect `App Painel Acadêmico e Tools` to `Turma Virtual e Avisos/Atividades`, `Parsers, Frequência e Comparativo`, `Sessão Playwright e Desligamento Ocioso`, `Login Web e Autenticação`, `Parsers do AVA`?**
+  _High betweenness centrality (0.080) - this node is a cross-community bridge._
+- **Are the 19 inferred relationships involving `SigaaSessionManager` (e.g. with `authenticate_with_credentials()` and `ensure_authenticated_portal()`) actually correct?**
+  _`SigaaSessionManager` has 19 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `uv`, `sigaa-ufpa-mcp`, `SIGAA UFPA MCP Demo` to the rest of the system?**
+  _9 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **Should `Turma Virtual e Avisos/Atividades` be split into smaller, more focused modules?**
+  _Cohesion score 0.05418227215980025 - nodes in this community are weakly interconnected._
+- **Why does `LazyProxy` connect `Proxy Docker Sob Demanda` to `Testes do Proxy`?**
+  _High betweenness centrality (0.040) - this node is a cross-community bridge._
+- **Are the 4 inferred relationships involving `LazyProxy` (e.g. with `_proxy()` and `test_backend_unavailable_reports_error()`) actually correct?**
+  _`LazyProxy` has 4 INFERRED edges - model-reasoned connections that need verification._
+- **Should `Parsers, Frequência e Comparativo` be split into smaller, more focused modules?**
+  _Cohesion score 0.05198537095088819 - nodes in this community are weakly interconnected._

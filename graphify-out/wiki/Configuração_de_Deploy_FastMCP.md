@@ -1,6 +1,6 @@
 # Configuração de Deploy FastMCP
 
-> 11 nodes
+> 11 nodes · cohesion 0.18
 
 ## Key Concepts
 

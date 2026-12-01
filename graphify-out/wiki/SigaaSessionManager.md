@@ -1,8 +1,8 @@
 # SigaaSessionManager
 
-> God node · 56 connections · `sigaa_mcp/session.py`
+> God node · 51 connections · `sigaa_mcp/session.py`
 
-**Community:** [Ciclo de Vida Ocioso do Navegador](Ciclo_de_Vida_Ocioso_do_Navegador.md)
+**Community:** [App Painel Acadêmico e Tools](App_Painel_Acadêmico_e_Tools.md)
 
 ## Connections by Relation
 
@@ -16,7 +16,6 @@
 
 ### imports
 - academico.py `EXTRACTED`
-- turmas.py `EXTRACTED`
 - auth.py `EXTRACTED`
 - frequencia.py `EXTRACTED`
 - perfil.py `EXTRACTED`
@@ -50,26 +49,24 @@
 
 ### uses
 - [ensure_authenticated_portal()](ensure_authenticated_portal.md) `INFERRED`
-- [listar_disciplinas_ofertadas_flow()](listar_disciplinas_ofertadas_flow.md) `INFERRED`
 - [EstadoSessao](EstadoSessao.md) `INFERRED`
-- exportar_horarios_csv_flow() `INFERRED`
-- invoke_portal_menu() `INFERRED`
-- comparar_disciplina_semestres_flow() `INFERRED`
 - _resolve_vinculo_if_needed() `INFERRED`
 - authenticate_with_credentials() `INFERRED`
 - select_vinculo() `INFERRED`
 - baixar_historico_escolar_flow() `INFERRED`
 - emitir_atestado_matricula_flow() `INFERRED`
-- consultar_frequencia_turmas_flow() `INFERRED`
+- invoke_portal_menu() `INFERRED`
 - obter_resumo_portal_flow() `INFERRED`
-- listar_atividades_pendentes_flow() `INFERRED`
-- listar_avisos_turmas_flow() `INFERRED`
-- logout_sigaa() `INFERRED`
+- comparar_disciplina_semestres_flow() `INFERRED`
 - consultar_notas_frequencia_flow() `INFERRED`
 - PerfilDiscenteResumo `INFERRED`
+- consultar_frequencia_turmas_flow() `INFERRED`
 - trocar_imagem_perfil_flow() `INFERRED`
 - _refresh_portal_snapshot_unlocked() `INFERRED`
-- *…and 3 more `uses` connection(s) not listed (lowest-degree first to go)*
+- logout_sigaa() `INFERRED`
+- _buscar_turmas_componente_unlocked() `INFERRED`
+- VinculoItem `INFERRED`
+- restart_sigaa_session() `INFERRED`
 
 ---
 

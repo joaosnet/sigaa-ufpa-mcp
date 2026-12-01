@@ -1,9 +1,9 @@
 {
   "catalogo_docker_sigaa_ufpa.yaml": {
-    "mtime": 1794076816.0561824,
-    "seen": 1794079080.0014453,
-    "ast_hash": "a8b886625ab0879d7f78e346b63aeebb",
-    "semantic_hash": "a8b886625ab0879d7f78e346b63aeebb"
+    "mtime": 1796100568.1480365,
+    "seen": 1796101685.8111186,
+    "ast_hash": "c42aa4c4a7f5b02bcd6e58c502785422",
+    "semantic_hash": "c42aa4c4a7f5b02bcd6e58c502785422"
   },
   "docker-compose.yml": {
     "mtime": 1794080110.0950816,
@@ -36,10 +36,10 @@
     "semantic_hash": "1d9db3e5281fe72eb3850b3969913c57"
   },
   "server.py": {
-    "mtime": 1794078643.8776398,
-    "seen": 1794079080.0014732,
-    "ast_hash": "eea05e33c97bbce0918dffe2521d9581",
-    "semantic_hash": "eea05e33c97bbce0918dffe2521d9581"
+    "mtime": 1795658683.3753312,
+    "seen": 1796101685.8117204,
+    "ast_hash": "0a53d121663ceb95c86423ca94829853",
+    "semantic_hash": "0a53d121663ceb95c86423ca94829853"
   },
   "sigaa_mcp/__init__.py": {
     "mtime": 1794077287.7036629,
@@ -114,10 +114,10 @@
     "semantic_hash": "421987c5f908aaafb4a24d4f62023b02"
   },
   "sigaa_mcp/flows/turmas.py": {
-    "mtime": 1794079846.870003,
-    "seen": 1795381330.5091698,
-    "ast_hash": "8474b5a05cdb495dba4bc9865359f178",
-    "semantic_hash": "8474b5a05cdb495dba4bc9865359f178"
+    "mtime": 1795382148.1573813,
+    "seen": 1796101685.8128726,
+    "ast_hash": "b4e37873b646b7081b2de0bf16bc5bde",
+    "semantic_hash": "b4e37873b646b7081b2de0bf16bc5bde"
   },
   "sigaa_mcp/parsers.py": {
     "mtime": 1795381169.2779143,
@@ -138,10 +138,10 @@
     "semantic_hash": "239c98a7af001739bbba6dfa161458b0"
   },
   "sigaa_mcp/schemas.py": {
-    "mtime": 1795381169.2804782,
-    "seen": 1795381330.5091789,
-    "ast_hash": "f3be73d8da84f77a4546045de060dc37",
-    "semantic_hash": "f3be73d8da84f77a4546045de060dc37"
+    "mtime": 1795382033.8404334,
+    "seen": 1796101685.813138,
+    "ast_hash": "25aa1d0b515b8e3601f26d46b8f13ce9",
+    "semantic_hash": "25aa1d0b515b8e3601f26d46b8f13ce9"
   },
   "sigaa_mcp/session.py": {
     "mtime": 1795381169.2845333,
@@ -150,10 +150,10 @@
     "semantic_hash": "337124c1498321d9125b97a063aaf695"
   },
   "sigaa_mcp/tools.py": {
-    "mtime": 1795381169.285926,
-    "seen": 1795381330.5091832,
-    "ast_hash": "82043f396b4a3d7052e044a5d00ff553",
-    "semantic_hash": "82043f396b4a3d7052e044a5d00ff553"
+    "mtime": 1795382295.3840325,
+    "seen": 1796101685.81322,
+    "ast_hash": "fed0848d3154dc2f6bc5b59d6b8d4486",
+    "semantic_hash": "fed0848d3154dc2f6bc5b59d6b8d4486"
   },
   "sigaa_mcp/ui_components.py": {
     "mtime": 1794079865.5551095,
@@ -213,19 +213,19 @@
     "mtime": 1795381169.254222,
     "seen": 1795381330.5092046,
     "ast_hash": "4c0b87405fc4b5695c5a05d1b00d69c2",
-    "semantic_hash": "4c0b87405fc4b5695c5a05d1b00d69c2"
+    "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795381169.256599,
-    "seen": 1795381330.5092068,
-    "ast_hash": "6862d246c68414567de61a78f177d0cc",
-    "semantic_hash": "6862d246c68414567de61a78f177d0cc"
+    "mtime": 1796100655.0247266,
+    "seen": 1796101685.8139238,
+    "ast_hash": "f4ab9a1712c20bfca073dd62ed005208",
+    "semantic_hash": "f4ab9a1712c20bfca073dd62ed005208"
   },
   "README.pt-BR.md": {
     "mtime": 1795381169.2586868,
     "seen": 1795381330.5092092,
     "ast_hash": "ffcf4a74a63a731b3e9d79434823bb4f",
-    "semantic_hash": "ffcf4a74a63a731b3e9d79434823bb4f"
+    "semantic_hash": ""
   },
   "docs/README.md": {
     "mtime": 1794082601.041366,
@@ -240,33 +240,75 @@
     "semantic_hash": "2b3980b536f929afa0ee5ae820163a8e"
   },
   "docs/configuration.md": {
-    "mtime": 1795381169.2586868,
-    "seen": 1795381330.509215,
-    "ast_hash": "b6a1a824a00668fdc9a579be36b48a21",
-    "semantic_hash": "b6a1a824a00668fdc9a579be36b48a21"
+    "mtime": 1796100655.0284824,
+    "seen": 1796101685.813926,
+    "ast_hash": "f3fa4855a9c2ddd72c879c8861a6d070",
+    "semantic_hash": "f3fa4855a9c2ddd72c879c8861a6d070"
   },
   "docs/es.md": {
-    "mtime": 1795381169.265341,
-    "seen": 1795381330.5092173,
-    "ast_hash": "7d4245af1abcbaa3e09c037c6fdb2bd9",
-    "semantic_hash": "7d4245af1abcbaa3e09c037c6fdb2bd9"
+    "mtime": 1795382327.360527,
+    "seen": 1796101685.8139274,
+    "ast_hash": "022bc35da1b816acffe85d68cbe1b72a",
+    "semantic_hash": "022bc35da1b816acffe85d68cbe1b72a"
   },
   "docs/pt-BR.md": {
-    "mtime": 1795381169.266152,
-    "seen": 1795381330.5092192,
-    "ast_hash": "9421a9dbfe23fa7eae4edcad6a21ef1d",
-    "semantic_hash": "9421a9dbfe23fa7eae4edcad6a21ef1d"
+    "mtime": 1795382327.360527,
+    "seen": 1796101685.8139284,
+    "ast_hash": "5234051ce00561ca34b7fa60c5948d4e",
+    "semantic_hash": "5234051ce00561ca34b7fa60c5948d4e"
   },
   "docs/tools-and-apps.md": {
-    "mtime": 1795381169.2694645,
-    "seen": 1795381330.5092225,
-    "ast_hash": "eaf7fe9f18933d80e125b8ab20b9803e",
-    "semantic_hash": "eaf7fe9f18933d80e125b8ab20b9803e"
+    "mtime": 1795382327.3595085,
+    "seen": 1796101685.8139298,
+    "ast_hash": "e231d953ebd165553796210b1b95b198",
+    "semantic_hash": "e231d953ebd165553796210b1b95b198"
   },
   "assets/demo.gif": {
     "mtime": 1794082598.2308464,
     "seen": 1795381330.5092244,
     "ast_hash": "49f8120e007beaa2b34ccc0dc579de11",
     "semantic_hash": "49f8120e007beaa2b34ccc0dc579de11"
+  },
+  ".github/workflows/docker-publish.yml": {
+    "mtime": 1796100549.674922,
+    "seen": 1796101685.8111112,
+    "ast_hash": "0bb33db3ba0b90169c3c51823431251b",
+    "semantic_hash": "0bb33db3ba0b90169c3c51823431251b"
+  },
+  "proxy/sigaa_mcp_proxy.py": {
+    "mtime": 1796101149.8018165,
+    "seen": 1796101685.811634,
+    "ast_hash": "a2ae33a927a493f5e8c72fdd601ac116",
+    "semantic_hash": "a2ae33a927a493f5e8c72fdd601ac116"
+  },
+  "sigaa_mcp/flows/turma_virtual.py": {
+    "mtime": 1795382119.496459,
+    "seen": 1796101685.812871,
+    "ast_hash": "7adbb781181e1cbdc5c3fc35b05c5c11",
+    "semantic_hash": "7adbb781181e1cbdc5c3fc35b05c5c11"
+  },
+  "sigaa_mcp/parsers_ava.py": {
+    "mtime": 1795382075.7386184,
+    "seen": 1796101685.8129737,
+    "ast_hash": "8ab75f438220f709168dbfe83028cabd",
+    "semantic_hash": "8ab75f438220f709168dbfe83028cabd"
+  },
+  "tests/fake_mcp_backend.py": {
+    "mtime": 1795658583.9638848,
+    "seen": 1796101685.8134682,
+    "ast_hash": "0fa219fc9e2d3e0c6be4fb9c0f413bb9",
+    "semantic_hash": "0fa219fc9e2d3e0c6be4fb9c0f413bb9"
+  },
+  "tests/test_proxy.py": {
+    "mtime": 1796101150.0562055,
+    "seen": 1796101685.8138402,
+    "ast_hash": "188be16352520e2fadc56d859eb51518",
+    "semantic_hash": "188be16352520e2fadc56d859eb51518"
+  },
+  "tests/test_turma_virtual.py": {
+    "mtime": 1795382214.3383923,
+    "seen": 1796101685.8138418,
+    "ast_hash": "135a856df6ef85ab4bb7563a4d1c5d95",
+    "semantic_hash": "135a856df6ef85ab4bb7563a4d1c5d95"
   }
 }
