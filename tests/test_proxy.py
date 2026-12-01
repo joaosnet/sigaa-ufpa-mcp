@@ -290,3 +290,33 @@ def test_call_reports_unrecoverable_image(tmp_path):
     err = out.wait_for(lambda m: m.get("id") == 5)
     assert "limpeza do Docker" in err["error"]["message"]
     p.shutdown()
+
+
+def test_server_discover_before_initialize_does_not_start_container(tmp_path, starts):
+    _proxy(tmp_path, Collector()).handle(INIT)  # warm cache
+    base = starts()
+    out = Collector()
+    p = _proxy(tmp_path, out)
+    p.handle({"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {}})
+    assert out.wait_for(lambda m: m.get("id") == 0)["error"]["code"] == -32601
+    p.handle(INIT)
+    res = out.wait_for(lambda m: m.get("id") == 1)["result"]
+    assert res["protocolVersion"] and res["capabilities"] and res["serverInfo"]
+    assert p.backend is None and starts() == base
+    p.shutdown()
+
+
+def test_initialize_after_backend_started_with_other_params(tmp_path, starts):
+    # Regression: a backend already running made initialize reply `{}` (INVALID_RESULT in Claude Code).
+    out = Collector()
+    p = _proxy(tmp_path, out)
+    p._ensure_backend()  # started with the proxy's default params, before any client initialize
+    assert p.backend is not None
+    params = dict(INIT["params"], protocolVersion="2025-11-25")
+    p.handle(dict(INIT, params=params))
+    res = out.wait_for(lambda m: m.get("id") == 1)["result"]
+    assert res["protocolVersion"] == "2025-11-25"
+    assert res["serverInfo"]["name"] == "fake-sigaa"
+    p.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "ok"}}})
+    assert out.wait_for(lambda m: m.get("id") == 2)["result"]["content"][0]["text"] == "ok"
+    p.shutdown()

@@ -333,6 +333,8 @@ class LazyProxy:
         self.backend_ready = False
         self.client_init_params: Optional[dict] = None
         self.manifest: Optional[dict] = None
+        self._backend_init_params: Optional[dict] = None
+        self._backend_init_result: dict = {}
         self._manifest_exact = False
         self._image_id: Optional[str] = None
 
@@ -483,9 +485,17 @@ class LazyProxy:
     def _ensure_backend(self, progress: Optional[Callable[[str], None]] = None) -> dict:
         """Start the backend (if needed) and complete the MCP handshake. Returns its initialize result."""
         with self._start_lock:
+            stale: Optional[Backend] = None
             with self._state_lock:
                 if self.backend is not None and self.backend.alive and self.backend_ready:
-                    return (self.manifest or {}).get("initialize", {})
+                    if self._backend_init_params == self.client_init_params:
+                        return self._backend_init_result
+                    stale = self.backend  # handshaken with other params (e.g. before the client's initialize)
+                    self.backend = None
+                    self.backend_ready = False
+            if stale is not None:
+                log("reiniciando o container com os parâmetros de initialize do cliente.")
+                stale.stop()
             had_image = self.images.present()
             self.images.wait_ready(progress)
             if not had_image:
@@ -515,6 +525,8 @@ class LazyProxy:
             backend.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             with self._state_lock:
                 self.backend_ready = True
+                self._backend_init_params = self.client_init_params
+                self._backend_init_result = resp["result"]
                 self._last_activity = time.monotonic()
             log(f"container pronto em {time.monotonic() - started:.1f}s.")
             if self.manifest is not None and not self._manifest_exact:
@@ -613,6 +625,16 @@ class LazyProxy:
 
         if method == "ping":
             self._reply(msg_id, {})
+            return
+
+        if self.client_init_params is None:
+            # Pre-initialize probes (Claude Code sends `server/discover` first) must not start the
+            # container with default params. Answer like the backend would, so the client falls back
+            # to a regular `initialize` handshake.
+            if method == "server/discover":
+                self._error(msg_id, -32601, "Method not found")
+            else:
+                self._error(msg_id, -32002, "Server not initialized: send 'initialize' first")
             return
 
         if method in LOCAL_LIST_METHODS and self.manifest and method in self.manifest and not (msg.get("params") or {}).get("cursor"):
