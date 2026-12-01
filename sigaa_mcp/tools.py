@@ -30,7 +30,7 @@ from sigaa_mcp.flows.frequencia import (
     consultar_frequencia_turmas_flow,
 )
 from sigaa_mcp.flows.perfil import trocar_imagem_perfil_flow
-from sigaa_mcp.flows.turma_virtual import ler_turmas_virtuais_flow
+from sigaa_mcp.flows.turma_virtual import baixar_arquivos_turmas_flow, ler_turmas_virtuais_flow
 from sigaa_mcp.flows.turmas import (
     exportar_horarios_csv_flow,
     listar_atividades_pendentes_flow,
@@ -312,6 +312,58 @@ def register_tools(mcp: FastMCP) -> None:
                 "semestre": semestre or "mais recente",
                 "total_turmas": len(conteudos),
                 "turmas": [c.model_dump(mode="json", exclude_none=True) for c in conteudos],
+            }
+            return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
+        except AuthenticationRequiredError as exc:
+            return build_login_required_tool_result(str(exc))
+
+    @mcp.tool(
+        output_schema=None,
+        tags={"turmas", "ava", "download"},
+        annotations=ToolAnnotations(
+            title="Baixar Arquivos da Turma Virtual",
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=True,
+        ),
+        timeout=900.0,
+    )
+    async def baixar_arquivos_turma(
+        disciplina: Optional[str] = None,
+        semestre: Optional[str] = None,
+        destino: Optional[str] = None,
+        filtro_titulo: Optional[str] = None,
+        sobrescrever: bool = False,
+        ctx: Context = CurrentContext(),
+    ) -> ToolResult:
+        """Baixa os arquivos publicados na seção 'Arquivos' das turmas virtuais (AVA) com o nome original.
+
+        `disciplina`: nome ou código (ex.: 'Sinais e Sistemas', 'EC01020'). `semestre`: AAAA.P ou 'todos'
+        (padrão: o mais recente). `destino`: pasta local; cada semestre vai para `<destino>/<semestre>/`
+        (padrão: `DOWNLOAD_PATH/turmas/<disciplina>/<semestre>/`). `filtro_titulo` restringe por título,
+        descrição ou tópico. Arquivos já existentes e idênticos são mantidos; um arquivo diferente com o
+        mesmo nome ganha sufixo ' (2)' a menos que `sobrescrever=True`. Grava `_manifest_sigaa.json`
+        (título, tópico, sha256) em cada pasta.
+        """
+        try:
+            baixados = await baixar_arquivos_turmas_flow(
+                disciplina=disciplina,
+                semestre=semestre,
+                destino=destino,
+                filtro_titulo=filtro_titulo,
+                sobrescrever=sobrescrever,
+                ctx=ctx,
+            )
+            contagem: dict[str, int] = {}
+            for b in baixados:
+                contagem[b.status] = contagem.get(b.status, 0) + 1
+            payload = {
+                "disciplina": disciplina or "TODAS",
+                "semestre": semestre or "mais recente",
+                "total": len(baixados),
+                "por_status": contagem,
+                "arquivos": [b.model_dump(mode="json", exclude_defaults=True) for b in baixados],
             }
             return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
         except AuthenticationRequiredError as exc:

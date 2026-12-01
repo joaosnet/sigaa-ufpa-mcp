@@ -204,6 +204,24 @@ class ArquivoTurma(BaseModel):
     titulo: str
     descricao: str = ""
     topico: str = ""
+    id_arquivo: str = ""
+    acao_jsf: str = ""
+
+
+class ArquivoBaixado(BaseModel):
+    """Resultado do download de um arquivo da turma virtual."""
+
+    semestre: str = ""
+    disciplina: str = ""
+    titulo: str
+    topico: str = ""
+    id_arquivo: str = ""
+    nome_arquivo: str = ""
+    caminho: str = ""
+    tamanho_bytes: int = 0
+    sha256: str = ""
+    status: str = "baixado"  # baixado | existente | erro
+    erro: str = ""
 
 
 class ReferenciaTurma(BaseModel):

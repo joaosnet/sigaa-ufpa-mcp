@@ -26,6 +26,8 @@ async def test_mcp_surface_and_zero_password_exposure() -> None:
             "listar_atividades_pendentes",
             "exportar_horarios_csv",
             "listar_avisos_turmas",
+            "ler_turma_virtual",
+            "baixar_arquivos_turma",
             "listar_disciplinas_ofertadas",
             "trocar_imagem_perfil",
             "reiniciar_sessao",
