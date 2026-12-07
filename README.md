@@ -34,6 +34,9 @@ docker compose up -d --build
 ### Connect Your MCP Client (`mcp_config.json`)
 
 **On-Demand (lazy proxy — no container while idle):**
+
+Replace `/absolute/path/to/sigaa-ufpa-mcp` with your clone's path. The snippet passes `--env-file`, and `docker run` refuses to start when that file is missing, so create it once even if you leave it empty: `touch .env` in the repository root ([optional variables](docs/configuration.md)).
+
 ```json
 {
   "mcpServers": {

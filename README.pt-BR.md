@@ -34,6 +34,9 @@ docker compose up -d --build
 ### Cadastrar no Cliente MCP (`mcp_config.json`)
 
 **Sob demanda (proxy leve — nenhum container enquanto ocioso):**
+
+Troque `/caminho/absoluto/para/sigaa-ufpa-mcp` pelo caminho do seu clone. O trecho passa `--env-file`, e o `docker run` se recusa a iniciar quando esse arquivo não existe; crie-o uma vez, mesmo que fique vazio: `touch .env` na raiz do repositório ([variáveis opcionais](docs/pt-BR.md#variáveis-opcionais-env-e-testes)).
+
 ```json
 {
   "mcpServers": {
