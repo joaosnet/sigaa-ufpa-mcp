@@ -88,7 +88,7 @@ Formato `<Días><Turno><Bloques>` (ej.: `24M56` = Lunes y Miércoles, Mañana, b
 
 ## Variables Opcionales (`.env`) y Pruebas
 
-Copie `.env.example` a `.env` solo si desea inicio de sesión automático desatendido o integración con Google Drive:
+Cree un archivo `.env` en la raíz del repositorio, con un `CLAVE=valor` por línea (sin comillas), solo si desea inicio de sesión automático desatendido, integración con Google Drive o cambiar un valor por defecto de abajo. El fragmento del proxy bajo demanda del README pasa ese archivo a `docker run --env-file`, que se niega a iniciar cuando no existe; en ese caso el archivo es necesario aunque esté vacío (`touch .env`):
 
 | Variable | Por defecto | Descripción |
 | :--- | :--- | :--- |

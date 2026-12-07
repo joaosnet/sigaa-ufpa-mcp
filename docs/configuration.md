@@ -4,7 +4,7 @@
 
 ## Optional Environment Variables (`.env`)
 
-No `.env` file is required when signing in through `abrir_login_sigaa` or `http://localhost:8003/login`. Copy `.env.example` to `.env` only if you want unattended auto-login or Google Drive integration:
+No `.env` file is required when signing in through `abrir_login_sigaa` or `http://localhost:8003/login`. Create a `.env` file in the repository root, with one `KEY=value` per line (no quotes), only if you want unattended auto-login, Google Drive integration or to change a default below. The on-demand proxy snippet in the README passes it to `docker run --env-file`, which refuses to start when the file does not exist, so that setup needs the file even if it stays empty (`touch .env`):
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |

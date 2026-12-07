@@ -88,7 +88,7 @@ Formato `<Dias><Turno><Blocos>` (ex.: `24M56` = Segunda e Quarta, Manhã, blocos
 
 ## Variáveis Opcionais (`.env`) e Testes
 
-Copie `.env.example` para `.env` apenas se desejar login automático desassistido ou upload para Google Drive:
+Crie um arquivo `.env` na raiz do repositório, com um `CHAVE=valor` por linha (sem aspas), apenas se desejar login automático desassistido, upload para Google Drive ou mudar um padrão abaixo. O trecho do proxy sob demanda no README passa esse arquivo para `docker run --env-file`, que se recusa a iniciar quando ele não existe; nesse caso o arquivo é necessário mesmo vazio (`touch .env`):
 
 | Variável | Padrão | Descrição |
 | :--- | :--- | :--- |
