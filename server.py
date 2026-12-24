@@ -21,7 +21,7 @@ from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingM
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
 from fastmcp.server.middleware.timing import TimingMiddleware
-from fastmcp.tools.base import Tool
+from fastmcp.tools.base import Tool, ToolResult
 from key_value.aio.stores.memory import MemoryStore
 from loguru import logger
 
@@ -108,6 +108,21 @@ class AppOnlyVisibilityMiddleware(Middleware):
         return [t for t in tools if is_model_visible(t)]
 
 
+class TextOnlyWithoutUiMiddleware(Middleware):
+    """Send the Prefab screen tree only to clients that declare UI_EXTENSION_ID, or when a screen was requested."""
+
+    async def on_call_tool(self, context: MiddlewareContext, call_next: CallNext) -> ToolResult:
+        result = await call_next(context)
+        if not isinstance(result, ToolResult) or "$prefab" not in (result.structured_content or {}):
+            return result
+        if context.message.name.startswith("abrir_"):
+            return result
+        ctx = context.fastmcp_context
+        if ctx is not None and ctx.client_supports_extension(UI_EXTENSION_ID):
+            return result
+        return ToolResult(content=result.content, meta=result.meta, is_error=result.is_error)
+
+
 def create_mcp_server() -> FastMCP:
     """Construct and wire the complete FastMCP 4.1 server instance."""
     server = FastMCP(
@@ -118,10 +133,12 @@ def create_mcp_server() -> FastMCP:
             "Suporta Login Visual seguro (`abrir_login_sigaa` ou portal local `/login`) sem expor senha ao chat/LLM, "
             "4 aplicativos interativos (`abrir_login_sigaa`, `abrir_painel_academico`, `abrir_explorador_turmas`, "
             "`abrir_estudio_perfil`), emissão de documentos oficiais em PDF (Histórico e Atestado), boletim de notas/faltas, "
-            "grade horária em CSV com detecção de choque de horários e atualização opcional de perfil."
+            "grade horária em CSV com detecção de choque de horários e atualização opcional de perfil. "
+            "Campo ausente na resposta = vazio no SIGAA."
         ),
         lifespan=server_lifespan,
         middleware=[
+            TextOnlyWithoutUiMiddleware(),  # before the cache, which keeps both parts
             ErrorHandlingMiddleware(logger=_stdlib_logger, include_traceback=False),
             TimingMiddleware(logger=_stdlib_logger),
             AppOnlyVisibilityMiddleware(),

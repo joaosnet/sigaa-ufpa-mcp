@@ -59,15 +59,35 @@ from sigaa_mcp.schemas import (
 )
 
 
+_EMPTY_TEXTS = frozenset({"", "-", "--"})
+_INTERNAL_FIELDS = frozenset({"acao_jsf", "id_arquivo"})  # JSF handles, useless to the model
+
+
+def _is_empty(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip() in _EMPTY_TEXTS
+    return value is None or (isinstance(value, (list, dict)) and not value)
+
+
+def _compact(value: Any) -> Any:
+    """Drop empty and internal fields at every level. Zero and False are information and stay."""
+    if isinstance(value, dict):
+        slim = {k: _compact(v) for k, v in value.items() if k not in _INTERNAL_FIELDS}
+        return {k: v for k, v in slim.items() if not _is_empty(v)}
+    if isinstance(value, (list, tuple)):
+        return [_compact(v) for v in value]
+    return value
+
+
 def serialize_summary_json(payload: Any) -> str:
-    """Serialize Pydantic models, lists of models, or dicts into clean UTF-8 JSON for LLMs."""
+    """Serialize Pydantic models, lists of models, or dicts into short UTF-8 JSON for LLMs."""
     if isinstance(payload, BaseModel):
         data = payload.model_dump(mode="json")
     elif isinstance(payload, list):
         data = [x.model_dump(mode="json") if isinstance(x, BaseModel) else x for x in payload]
     else:
         data = payload
-    return json.dumps(data, ensure_ascii=False, indent=2)
+    return json.dumps(_compact(data), ensure_ascii=False, separators=(",", ":"))
 
 
 def build_dual_tool_result(

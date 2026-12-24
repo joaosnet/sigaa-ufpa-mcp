@@ -109,7 +109,7 @@ async def test_visual_login_auto_card_when_logged_out(monkeypatch: pytest.Monkey
             notas_res = await client.call_tool("consultar_notas_frequencia", {})
             notas_json = json.loads(notas_res.content[0].text)
             assert notas_json["autenticado"] is False
-            assert '"inputType": "password"' in json.dumps(notas_res.structured_content)
+            assert notas_res.structured_content is None  # no UI extension declared: text only
     finally:
         session_manager.set_ram_credentials(saved_user, saved_pwd)
         session_manager.authenticated = saved_auth
