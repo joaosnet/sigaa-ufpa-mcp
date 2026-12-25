@@ -32,6 +32,7 @@ from sigaa_mcp.prompts import register_prompts
 from sigaa_mcp.resources import register_resources
 from sigaa_mcp.session import session_manager
 from sigaa_mcp.tools import register_tools
+from sigaa_mcp.tools_novidades import register_tools_novidades
 from sigaa_mcp.web_login import register_web_routes
 
 # Guarantee 100% stderr logging before any MCP transport or middleware initializes
@@ -162,6 +163,7 @@ def create_mcp_server() -> FastMCP:
 
     # Register tools, prompts, resources, and local HTTP visual login fallback
     register_tools(server)
+    register_tools_novidades(server)
     register_prompts(server)
     register_resources(server)
     register_web_routes(server)
