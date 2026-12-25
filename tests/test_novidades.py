@@ -24,7 +24,8 @@ from sigaa_mcp.schemas import (
 )
 from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager
 from sigaa_mcp.ui_components import serialize_summary_json
-from tests.sigaa_falso import chamar, sigaa as sigaa_simulado  # noqa: F401
+from tests.diploma_falso import com_diploma
+from tests.sigaa_falso import Turma, chamar, sigaa as sigaa_simulado  # noqa: F401
 
 
 def nota(codigo="AB00001", disciplina="Exemplo", semestre="2030.1", situacao="MATRICULADO", **campos):
@@ -55,6 +56,10 @@ def atividade(titulo="Trabalho 1", prazo="01/03/2030 a 30/03/2030", concluida=Fa
     return AtividadePendente(disciplina="Exemplo", titulo=titulo, prazo=prazo, situacao=situacao, concluida=concluida)
 
 
+def pedido(data="02/03/2030 às 09:15", status="AGUARDANDO ANÁLISE"):
+    return {"data": data, "status": status}
+
+
 class LeiturasFalsas:
     """What each reading of SIGAA gives now: the tests change it between two calls of the tool."""
 
@@ -66,6 +71,8 @@ class LeiturasFalsas:
         self.secoes: dict[str, list] = {}  # of the first turma; the others are empty
         self.sem_confirmar: set[str] = set()
         self.fora_do_menu: set[str] = set()
+        self.aptos = {"publicada": False, "aviso": "A lista ainda não foi divulgada."}
+        self.pedidos = [pedido()]
         self.falhas: dict[str, Exception] = {}
         self.demora: dict[str, float] = {}
         self.menus_na_pagina = 1
@@ -127,9 +134,20 @@ class LeiturasFalsas:
         await self.abrir("frequencia")
         return self.freq
 
+    async def reabrir_turma(self, page, front_end_id):
+        return True
+
     async def texto_do_aviso(self, page, turma, aviso):
         await self.abrir(f"texto: {aviso['titulo']}")
         return {"data": f"{aviso['data'][:10]} 10:01", "texto": f"Texto de {aviso['titulo']}."}
+
+    async def lista_de_aptos(self, ctx=None, session=None):
+        await self.abrir("aptos")
+        return self.aptos
+
+    async def pedidos_de_diploma(self, ctx=None, session=None):
+        await self.abrir("diploma")
+        return self.pedidos
 
 
 @pytest.fixture
@@ -141,8 +159,12 @@ def sigaa(tmp_path, monkeypatch):
     monkeypatch.setattr(nv, "ler_boletim_unlocked", falso.boletim)
     monkeypatch.setattr(nv, "carregar_todas_turmas_unlocked", falso.todas_as_turmas)
     monkeypatch.setattr(nv, "ler_turma_unlocked", falso.turma_virtual)
-    monkeypatch.setattr(nv, "ler_frequencia_da_turma_aberta", falso.mapa_de_frequencia)
+    for modulo in ("frequencia", "novidades"):
+        monkeypatch.setattr(f"sigaa_mcp.flows.{modulo}.ler_frequencia_da_turma_aberta", falso.mapa_de_frequencia)
+    monkeypatch.setattr("sigaa_mcp.flows.frequencia._abrir_turma_virtual", falso.reabrir_turma)
     monkeypatch.setattr(nv, "_abrir_aviso", falso.texto_do_aviso)
+    monkeypatch.setattr(nv, "ler_aptos_unlocked", falso.lista_de_aptos)
+    monkeypatch.setattr(nv, "ler_pedidos_unlocked", falso.pedidos_de_diploma)
     return falso
 
 
@@ -546,7 +568,7 @@ async def test_estado_corrompido_recomeca_como_primeira_leitura(sigaa, tmp_path)
 async def test_sigaa_fora_do_ar_responde_do_ultimo_estado(sigaa, onde):
     queda = RuntimeError("Page.goto: net::ERR_CONNECTION_TIMED_OUT\nCall log:\n  - navigating")
     sigaa.falhas = dict.fromkeys(onde, queda)
-    with pytest.raises(RuntimeError, match=r"Não foi possível ler o SIGAA \(Page.goto: .*\) e ainda não há leitura"):
+    with pytest.raises(RuntimeError, match="Ainda não há leitura guardada .* não foi possível ler agora: Page.goto: "):
         await sigaa.ler()
 
     sigaa.falhas = {}
@@ -577,7 +599,12 @@ async def test_limite_de_tempo_no_meio(sigaa, monkeypatch):
     monkeypatch.setattr(nv, "LIMITE_S", 0.5)
     resposta = await sigaa.ler()
     assert resposta["erro"].startswith("passou do limite")
-    assert [(n["turma"], n["secao"]) for n in resposta["nao_lido"]] == [("Outra", "todas"), ("Mais uma", "todas")]
+    assert [(n.get("turma"), n["secao"]) for n in resposta["nao_lido"]] == [
+        ("Outra", "todas"),
+        ("Mais uma", "todas"),
+        (None, "aptos"),
+        (None, "diploma"),
+    ]
     assert _titulos(resposta) == ["Lista 5"], "o que já tinha sido lido está guardado"
     assert resposta["lido_em"] == lida["lido_em"]
     assert not sigaa.mgr.lock.locked()
@@ -624,20 +651,116 @@ async def test_cada_conta_tem_o_seu_estado(sigaa):
     assert _titulos(await sigaa.ler()) == ["Lista 5"]
 
 
+# ----------------------------------------------------------------------------------------------- diploma
+async def test_diploma_status_que_muda_e_pedidos_novos(sigaa):
+    assert (await sigaa.ler())["total_novidades"] == 0
+    sigaa.pedidos = [pedido(status="VALIDADO"), pedido("05/03/2030 às 10:00"), pedido("06/03/2030 às 11:00", "")]
+    resposta = await sigaa.ler()
+    base = {"tipo": "diploma", "visto_em": "2030-03-20 14:00"}
+    assert resposta["novidades"] == [
+        {**base, "pedido": "02/03/2030 às 09:15", "antes": "AGUARDANDO ANÁLISE", "agora": "VALIDADO"},
+        {**base, "pedido": "05/03/2030 às 10:00", "agora": "AGUARDANDO ANÁLISE"},
+        {**base, "pedido": "06/03/2030 às 11:00"},
+    ]
+    assert (await sigaa.ler(desde=resposta["lido_em"]))["total_novidades"] == 0
+
+
+async def test_lista_de_aptos_publicada_e_novidade(sigaa):
+    fechada = sigaa.aptos
+    await sigaa.ler()
+    sigaa.aptos = {"publicada": True, "na_lista": False, "aviso": "Confira no SIGAA."}
+    assert (await sigaa.ler())["novidades"] == [{"tipo": "aptos", "visto_em": "2030-03-20 14:00", **sigaa.aptos}]
+    sigaa.aptos = {"publicada": True, "na_lista": True, "dados": {"Situação": "APTO"}}
+    resposta = await sigaa.ler()
+    assert resposta["novidades"][0] == {"tipo": "aptos", "visto_em": "2030-03-20 15:00", **sigaa.aptos}
+    sigaa.aptos = fechada
+    assert (await sigaa.ler(desde=resposta["lido_em"]))["total_novidades"] == 0
+
+
+async def test_incluir_diploma_falso_nao_abre_nem_mostra_o_diploma(sigaa):
+    await sigaa.ler()
+    sigaa.pedidos = [pedido(status="VALIDADO")]
+    assert (await sigaa.ler())["total_novidades"] == 1
+    assert (await sigaa.ler(incluir_diploma=False))["total_novidades"] == 0
+    assert not {"aptos", "diploma"} & set(sigaa.paginas)
+    assert (await sigaa.ler())["total_novidades"] == 1
+
+
+async def test_pedidos_de_diploma_que_voltam_vazios(sigaa):
+    sigaa.pedidos = []
+    assert "nao_lido" not in await sigaa.ler(), "o aluno pode não ter nenhum pedido"
+    sigaa.pedidos = [pedido()]
+    resposta = await sigaa.ler()
+    assert [n["pedido"] for n in resposta["novidades"]] == ["02/03/2030 às 09:15"]
+
+    desde, sigaa.pedidos = resposta["lido_em"], []
+    resposta = await sigaa.ler(desde=desde)
+    falha = {"secao": "diploma", "motivo": "a lista de pedidos veio vazia, mas já tinha pedidos"}
+    assert resposta["nao_lido"] == [falha] and resposta["total_novidades"] == 0
+    sigaa.pedidos = [pedido()]
+    resposta = await sigaa.ler(desde=desde)
+    assert "nao_lido" not in resposta and resposta["total_novidades"] == 0, "o estado antigo ficou guardado"
+
+
+async def test_parte_do_diploma_que_falha_e_lida_depois_sem_reler_o_semestre(sigaa):
+    sigaa.falhas = {"aptos": TimeoutError("tempo esgotado")}
+    resposta = await sigaa.ler()
+    assert resposta["nao_lido"] == [{"secao": "aptos", "motivo": "tempo esgotado"}]
+    assert resposta["lido_em"] == "2030-03-20 13:00", "o semestre foi lido por inteiro"
+
+    sigaa.falhas = {}
+    assert "nao_lido" not in await sigaa.ler(horas=0.1, idade_maxima_min=60)
+    assert sigaa.paginas == ["portal", "aptos", "diploma"]
+    await sigaa.ler(horas=0.1, idade_maxima_min=60)
+    assert sigaa.paginas == []
+
+
+async def test_queda_antes_do_diploma_nao_perde_o_semestre(sigaa, monkeypatch):
+    await sigaa.ler()
+    sigaa.secoes = {"arquivos": [arquivo()]}
+
+    async def portal(**opcoes):
+        if "frequencia" in sigaa.paginas:
+            raise RuntimeError("SIGAA fora do ar")
+        return await sigaa.portal(**opcoes)
+
+    monkeypatch.setattr(nv, "ensure_authenticated_portal", portal)
+    resposta = await sigaa.ler()
+    assert _titulos(resposta) == ["Lista 5"] and resposta["lido_em"] == "2030-03-20 14:00"
+    assert resposta["erro"] == "SIGAA fora do ar"
+    assert [n["secao"] for n in resposta["nao_lido"]] == ["aptos", "diploma"]
+
+
+async def test_lido_em_nao_fica_antes_da_novidade_do_diploma(sigaa, monkeypatch):
+    await sigaa.ler()
+
+    async def tres_minutos_depois(ctx=None, session=None):
+        sigaa.hora += timedelta(minutes=3)
+        return [pedido(status="VALIDADO")]
+
+    monkeypatch.setattr(nv, "ler_pedidos_unlocked", tres_minutos_depois)
+    resposta = await sigaa.ler()
+    assert resposta["lido_em"] == "2030-03-20 14:03" and resposta["total_novidades"] == 1
+    assert (await sigaa.ler(desde=resposta["lido_em"]))["total_novidades"] == 0
+
+
 # ---------------------------------------------------------------------------- páginas do SIGAA simulado
 @pytest.fixture
 def uma_turma(sigaa_simulado, tmp_path, monkeypatch):
     """The real flows over the invented pages of ``tests/sigaa_falso.py``: one turma with one notice."""
     monkeypatch.setattr(settings, "storage_state_path", tmp_path / "storage_state.json")
     monkeypatch.setattr(estado, "agora", lambda: datetime(2030, 9, 10, 12, 0))
+    monkeypatch.setattr("sigaa_mcp.rede._ESPERAS_S", (0, 0))
     sigaa_simulado.turmas = sigaa_simulado.turmas[:1]
+    com_diploma(sigaa_simulado)
     return sigaa_simulado
 
 
 async def test_paginas_abertas_numa_leitura_completa(uma_turma):
     leitura = "portal boletim turmas turma noticias arquivos tarefas questionarios avaliacoes frequencia".split()
+    diploma = ["portal", "aptos", "pedidos"]
     resposta = await chamar("consultar_novidades")
-    assert uma_turma.abertas == [*leitura, "noticias", "noticia"]
+    assert uma_turma.abertas == [*leitura, "noticias", "noticia", *diploma]
     [novo] = resposta["novidades"]
     assert (novo["titulo"], novo["texto"]) == ("Aviso 1", "Texto completo do aviso.")
     assert "nao_lido" not in resposta and resposta["lido_em"] == "2030-09-10 12:00"
@@ -645,7 +768,35 @@ async def test_paginas_abertas_numa_leitura_completa(uma_turma):
     uma_turma.abertas.clear()
     assert await chamar("consultar_novidades") and uma_turma.abertas == []
     await chamar("consultar_novidades", idade_maxima_min=0)
-    assert uma_turma.abertas == leitura, "sem aviso novo, nenhum texto é aberto"
+    assert uma_turma.abertas == [*leitura, *diploma], "sem aviso novo, nenhum texto é aberto"
+
+
+async def test_uma_recusa_em_qualquer_pagina_nao_muda_a_resposta(uma_turma):
+    esperada = await chamar("consultar_novidades")
+    for tela in dict.fromkeys(uma_turma.abertas):
+        estado.caminho().unlink()  # each time a first reading, which opens every page
+        uma_turma.recusas[tela] = 1
+        assert await chamar("consultar_novidades") == esperada, tela
+        assert uma_turma.recusas[tela] == 0, tela
+
+
+async def test_turma_sempre_recusada_fica_como_nao_lida_e_nao_perde_nada(uma_turma):
+    def arquivos(resposta):
+        return [n["turma"] for n in resposta["novidades"] if n["tipo"] == "arquivo"]
+
+    uma_turma.turmas.append(Turma("2030.2", "AB00002", "EXEMPLO B", "B2"))
+    await chamar("consultar_novidades")
+
+    uma_turma.itens["arquivos"] = ["Lista 5"]
+    uma_turma.recusas["turma"] = 3  # every try of the first turma; the second one opens
+    resposta = await chamar("consultar_novidades", idade_maxima_min=0)
+    [falha] = resposta["nao_lido"]
+    assert (falha["turma"], falha["secao"]) == ("EXEMPLO A", "todas")
+    assert falha["motivo"].startswith("O SIGAA não respondeu em 3 tentativas (net::ERR_CONNECTION_REFUSED).")
+    assert arquivos(resposta) == ["EXEMPLO B"]
+
+    resposta = await chamar("consultar_novidades", idade_maxima_min=0)
+    assert "nao_lido" not in resposta and arquivos(resposta) == ["EXEMPLO B", "EXEMPLO A"]
 
 
 @pytest.mark.parametrize(
@@ -659,7 +810,7 @@ async def test_paginas_abertas_numa_leitura_completa(uma_turma):
 async def test_texto_de_aviso_que_nao_abre_e_relatado(uma_turma, problema, motivo):
     for nome, valor in problema.items():
         setattr(uma_turma, nome, valor)
-    resposta = await chamar("consultar_novidades")
+    resposta = await chamar("consultar_novidades", incluir_diploma=False)
     assert resposta["nao_lido"] == [
         {"turma": "EXEMPLO A", "secao": "noticias", "motivo": f"Texto de 'Aviso 1': {motivo}"}
     ]
@@ -678,7 +829,7 @@ async def test_ferramenta_pede_login_e_explica_erros(sigaa):
         with pytest.raises(Exception, match="Não entendi 'desde' = 'ontem'. Use 'AAAA-MM-DD HH:MM'"):
             await client.call_tool("consultar_novidades", {"desde": "ontem"})
         sigaa.falhas = {"portal": RuntimeError("SIGAA fora do ar")}
-        with pytest.raises(Exception, match="ainda não há leitura guardada"):
+        with pytest.raises(Exception, match="Ainda não há leitura guardada"):
             await client.call_tool("consultar_novidades", {})
         sigaa.falhas = {}
         lida = await client.call_tool("consultar_novidades", {})

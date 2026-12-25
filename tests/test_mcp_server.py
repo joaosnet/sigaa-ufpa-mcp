@@ -39,7 +39,7 @@ async def test_mcp_surface_and_zero_password_exposure() -> None:
         }
         assert expected.issubset(tool_names)
         assert "autenticar_credenciais_ui" not in tool_names
-        assert "consultar_novidades" in tool_names
+        assert {"consultar_novidades", "consultar_diploma"} <= tool_names
 
         # Security bar: zero password fields exposed in any model-visible tool schema
         for tool in tools:
