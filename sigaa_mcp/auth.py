@@ -406,8 +406,13 @@ async def invoke_portal_menu(
     expect_navigation: bool = True,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    wait_network_idle: bool = True,
 ) -> Optional[str]:
-    """Trigger a JSCookMenu action on Portal do Discente via JSF '_cmItemList'."""
+    """Trigger a JSCookMenu action on Portal do Discente via JSF '_cmItemList'.
+
+    ``wait_network_idle=False`` is for pages read as HTML, which are complete at 'domcontentloaded';
+    documents printed to PDF keep the wait.
+    """
     mgr = session or session_manager
     if not _is_portal_discente_ready(await page.content()):
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
@@ -433,10 +438,11 @@ async def invoke_portal_menu(
             wait_until="domcontentloaded", timeout=settings.browser_timeout_ms
         ):
             action_id = await page.evaluate(js, bean_substring)
-        try:
-            await page.wait_for_load_state("networkidle", timeout=8000)
-        except Exception:
-            pass
+        if wait_network_idle:
+            try:
+                await page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                pass
         return action_id
 
     return await page.evaluate(js, bean_substring)

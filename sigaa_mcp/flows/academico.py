@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from bs4 import BeautifulSoup
 from loguru import logger
+from playwright.async_api import Page
 
 from sigaa_mcp.auth import ensure_authenticated_portal, invoke_portal_menu
 from sigaa_mcp.config import settings
@@ -185,6 +186,23 @@ async def emitir_atestado_matricula_flow(
         return resumo
 
 
+async def ler_boletim_unlocked(
+    page: Page,
+    ctx: Any = None,
+    session: Optional[SigaaSessionManager] = None,
+) -> list[NotaDisciplina]:
+    """Read every row of 'Consultar Minhas Notas' from the open Portal. Caller holds ``session.lock``."""
+    await invoke_portal_menu(
+        page,
+        "relatorioNotasAluno.gerarRelatorio",
+        expect_navigation=True,
+        ctx=ctx,
+        session=session,
+        wait_network_idle=False,
+    )
+    return parse_minhas_notas_html(await page.content())
+
+
 async def consultar_notas_frequencia_flow(
     semestre: Optional[str] = None,
     ctx: Any = None,
@@ -200,11 +218,7 @@ async def consultar_notas_frequencia_flow(
             wait_until="domcontentloaded",
             timeout=settings.browser_timeout_ms,
         )
-        await invoke_portal_menu(
-            page, "relatorioNotasAluno.gerarRelatorio", expect_navigation=True, ctx=ctx, session=mgr
-        )
-        html = await page.content()
-        notas = parse_minhas_notas_html(html)
+        notas = await ler_boletim_unlocked(page, ctx=ctx, session=mgr)
 
         await page.goto(
             f"{settings.base_url}/sigaa/verPortalDiscente.do",

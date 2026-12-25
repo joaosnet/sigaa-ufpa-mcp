@@ -20,7 +20,7 @@ from urllib.parse import unquote
 from loguru import logger
 from playwright.async_api import Page
 
-from sigaa_mcp.auth import ensure_authenticated_portal
+from sigaa_mcp.auth import AuthenticationRequiredError, _is_login_screen, ensure_authenticated_portal
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _report
 from sigaa_mcp.flows.frequencia import _TODAS_TURMAS_PATH, _abrir_turma_virtual
@@ -37,8 +37,11 @@ from sigaa_mcp.parsers_ava import (
     parse_ava_referencias_html,
     parse_ava_topicos_html,
     parse_ava_ultima_noticia_html,
+    ava_secao_vazia,
 )
+from sigaa_mcp.semestre import escolher_semestre
 from sigaa_mcp.schemas import (
+    SecaoNaoLida,
     ArquivoBaixado,
     ArquivoTurma,
     AtividadePendente,
@@ -78,35 +81,50 @@ def selecionar_turmas(
         for t in todas
         if not filtro or filtro in normalize_text(t.disciplina) or filtro == normalize_text(t.codigo)
     ]
-    sem = (semestre or "").strip()
-    if sem.lower() in {"todos", "todas", "all", "*"}:
-        return candidatas
-    if sem:
-        return [t for t in candidatas if t.semestre == sem]
-    semestres = [t.semestre for t in candidatas if t.semestre]
-    if not semestres:
-        return candidatas
-    ultimo = max(semestres)
-    return [t for t in candidatas if t.semestre == ultimo]
+    escolha = escolher_semestre(semestre, [t.semestre for t in candidatas])
+    return [t for t in candidatas if escolha.aceita(t.semestre)]
 
 
-async def carregar_todas_turmas_unlocked(page: Page) -> list[TurmaHistorica]:
-    await page.goto(
-        f"{settings.base_url}{_TODAS_TURMAS_PATH}",
-        wait_until="domcontentloaded",
-        timeout=settings.browser_timeout_ms,
-    )
-    return parse_todas_turmas_html(await page.content())
+async def carregar_todas_turmas_unlocked(
+    page: Page, session: Optional[SigaaSessionManager] = None
+) -> list[TurmaHistorica]:
+    """Load 'Todas as Turmas Virtuais'. Caller holds ``session.lock``.
+
+    With an expired session SIGAA answers with the login screen, which has no turma at all: log in
+    again once instead of reporting an empty list.
+    """
+    for tentativa in range(2):
+        await page.goto(
+            f"{settings.base_url}{_TODAS_TURMAS_PATH}",
+            wait_until="domcontentloaded",
+            timeout=settings.browser_timeout_ms,
+        )
+        html = await page.content()
+        if not _is_login_screen(page.url, html):
+            return parse_todas_turmas_html(html)
+        if tentativa == 0:
+            page = await ensure_authenticated_portal(session=session)
+    raise RuntimeError("O SIGAA voltou para a tela de login ao abrir 'Todas as Turmas Virtuais'.")
 
 
 async def _ir_para_secao(page: Page, turma: TurmaHistorica, secao: str) -> bool:
-    """Click an AVA left-menu entry; reopen the turma once if the menu is gone."""
-    for attempt in range(2):
-        for kw in _MENU[secao]:
-            if await _click_ava_menu_item(page, kw):
-                return True
-        if attempt == 0 and not await _abrir_turma_virtual(page, turma.front_end_id):
-            return False
+    """Click an AVA left-menu entry; False when this turma does not have it.
+
+    Reopen the turma once if its menu is gone or the section does not load; a second failure raises.
+    """
+    for tentativa in range(2):
+        try:
+            for kw in _MENU[secao]:
+                if await _click_ava_menu_item(page, kw):
+                    return True
+            if await page.locator("#formMenu").count():
+                return False
+        except Exception as exc:
+            if tentativa:
+                raise
+            logger.debug(f"Reabrindo a turma para ler '{secao}': {exc}")
+        if tentativa == 0 and not await _abrir_turma_virtual(page, turma.front_end_id):
+            raise RuntimeError("A turma virtual não reabriu.")
     return False
 
 
@@ -154,8 +172,21 @@ async def ler_turma_unlocked(
     conteudo = ConteudoTurmaVirtual(
         semestre=turma.semestre, codigo=turma.codigo, disciplina=turma.disciplina, turma=turma.turma
     )
-    if not await _abrir_turma_virtual(page, turma.front_end_id):
-        conteudo.erros.append("Turma virtual não encontrada em 'Todas as Turmas'.")
+
+    def falhou(secao: str, motivo: str) -> None:
+        conteudo.nao_lido.append(SecaoNaoLida(turma=turma.disciplina, secao=secao, motivo=motivo))
+
+    try:
+        aberta = await _abrir_turma_virtual(page, turma.front_end_id)
+        motivo = "Turma virtual não encontrada em 'Todas as Turmas'."
+    except AuthenticationRequiredError:
+        raise
+    except Exception as exc:
+        logger.warning(f"Falha ao abrir a turma virtual de {turma.disciplina}: {exc}")
+        aberta, motivo = False, str(exc)[:160]
+    if not aberta:
+        conteudo.erros.append(motivo)
+        falhou("todas", motivo)
         return conteudo
 
     principal_html = await page.content()
@@ -175,6 +206,8 @@ async def ler_turma_unlocked(
                 conteudo.erros.append(f"Seção '{secao}' indisponível nesta turma.")
                 continue
             html = await page.content()
+            if ava_secao_vazia(html):
+                conteudo.secoes_vazias.append(secao)
             if secao == "noticias":
                 conteudo.noticias = await _ler_noticias_unlocked(page, turma, limite_noticias, ler_texto_noticias)
             elif secao == "arquivos":
@@ -187,9 +220,12 @@ async def ler_turma_unlocked(
                     it.semestre = turma.semestre
                 setattr(conteudo, secao, itens)
             conteudo.secoes_lidas.append(secao)
+        except AuthenticationRequiredError:
+            raise
         except Exception as exc:
             logger.warning(f"Falha ao ler '{secao}' de {turma.disciplina}: {exc}")
             conteudo.erros.append(f"{secao}: {str(exc)[:160]}")
+            falhou(secao, str(exc)[:160])
     return conteudo
 
 

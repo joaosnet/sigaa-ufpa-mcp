@@ -54,6 +54,16 @@ async def _abrir_turma_virtual(page: Page, front_end_id: str) -> bool:
     return True
 
 
+async def ler_frequencia_da_turma_aberta(page: Page) -> Optional[FrequenciaTurma]:
+    """Attendance of the turma virtual already open in ``page``; None when its menu has no 'Frequência'."""
+    if not (
+        await _click_ava_menu_item(page, "frequência")
+        or await _click_ava_menu_item(page, "frequencia")
+    ):
+        return None
+    return parse_frequencia_turma_html(await page.content())
+
+
 async def _ler_frequencias_unlocked(
     page: Page,
     turmas: list[TurmaHistorica],
@@ -72,13 +82,10 @@ async def _ler_frequencias_unlocked(
             if not await _abrir_turma_virtual(page, turma.front_end_id):
                 resultados.append(FrequenciaTurma(**base, erro="Turma virtual não encontrada."))
                 continue
-            if not (
-                await _click_ava_menu_item(page, "frequência")
-                or await _click_ava_menu_item(page, "frequencia")
-            ):
+            freq = await ler_frequencia_da_turma_aberta(page)
+            if freq is None:
                 resultados.append(FrequenciaTurma(**base, erro="Menu 'Frequência' indisponível nesta turma."))
                 continue
-            freq = parse_frequencia_turma_html(await page.content())
             resultados.append(freq.model_copy(update=base))
         except Exception as exc:
             logger.warning(f"Falha ao ler frequência de '{turma.disciplina}': {exc}")

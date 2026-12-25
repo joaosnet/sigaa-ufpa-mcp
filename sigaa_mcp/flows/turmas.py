@@ -32,7 +32,11 @@ from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, 
 
 
 async def _click_ava_menu_item(page: Page, keyword: str) -> bool:
-    """Trigger a left-menu item inside SIGAA's AVA ('#formMenu') bypassing collapsed RichFaces accordions."""
+    """Follow a left-menu link of SIGAA's AVA ('#formMenu'), also inside collapsed RichFaces accordions.
+
+    False means the menu has no such link. A link that exists but does not load raises, so a failure
+    is never mistaken for a section without items. The AVA pages are complete at 'domcontentloaded'.
+    """
     js = """(kw) => {
         const root = document.getElementById('formMenu') || document;
         const links = Array.from(root.querySelectorAll('a, div.itemMenu'));
@@ -40,27 +44,17 @@ async def _click_ava_menu_item(page: Page, keyword: str) -> bool:
             const txt = (el.textContent || '').trim().toLowerCase();
             if (txt === kw || txt.includes(kw)) {
                 const a = el.tagName.toLowerCase() === 'a' ? el : el.closest('a') || el.querySelector('a');
-                if (a) {
-                    a.click();
-                    return true;
-                }
+                if (a) return a;
             }
         }
-        return false;
+        return null;
     }"""
-    try:
-        async with page.expect_navigation(wait_until="domcontentloaded", timeout=20000):
-            clicked = await page.evaluate(js, keyword.lower())
-            if not clicked:
-                return False
-        try:
-            await page.wait_for_load_state("networkidle", timeout=8000)
-        except Exception:
-            pass
-        return True
-    except Exception as exc:
-        logger.debug(f"Menu AVA '{keyword}' não navegou ou indisponível: {exc}")
+    link = (await page.evaluate_handle(js, keyword.lower())).as_element()
+    if link is None:
         return False
+    async with page.expect_navigation(wait_until="domcontentloaded", timeout=20000):
+        await link.evaluate("a => a.click()")
+    return True
 
 
 async def exportar_horarios_csv_flow(
