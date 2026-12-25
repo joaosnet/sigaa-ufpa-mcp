@@ -10,6 +10,7 @@ from playwright.async_api import Page
 
 from sigaa_mcp.config import settings
 from sigaa_mcp.parsers import clean_ws, parse_portal_discente, parse_vinculos_html
+from sigaa_mcp.rede import abrir_pagina, repetir_se_cair
 from sigaa_mcp.schemas import EstadoSessao
 from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, session_manager
 
@@ -77,11 +78,7 @@ async def _bypass_intermediate_screens(page: Page) -> None:
                 pass
 
         # Common UFPA post-login screen: calendarios_graduacao_vigentes.jsf
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
         return
 
 
@@ -168,11 +165,7 @@ async def _resolve_vinculo_if_needed(
 
 async def _refresh_portal_snapshot_unlocked(session: SigaaSessionManager, page: Page) -> None:
     if not _is_portal_discente_ready(await page.content()):
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
         await _bypass_intermediate_screens(page)
 
     html = await page.content()
@@ -209,16 +202,8 @@ async def authenticate_with_credentials(
         logger.info(f"Iniciando autenticação determinística no SIGAA para usuário '{clean_user}'...")
 
         # Ensure clean login screen if another user was previously logged in
-        await page.goto(
-            f"{settings.base_url}/sigaa/logar.do?dispatch=logOff",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
-        await page.goto(
-            f"{settings.base_url}/sigaa/verTelaLogin.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        await abrir_pagina(page, "/sigaa/logar.do?dispatch=logOff")
+        await abrir_pagina(page, "/sigaa/verTelaLogin.do")
 
         login_input = page.locator("input[name='user.login']").first
         senha_input = page.locator("input[name='user.senha']").first
@@ -276,11 +261,7 @@ async def select_vinculo(
     async with mgr.lock:
         page = await mgr.ensure_browser_page()
         if not _is_vinculo_screen(page.url, await page.content()):
-            await page.goto(
-                f"{settings.base_url}/sigaa/escolhaVinculo.do?dispatch=listar",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            await abrir_pagina(page, "/sigaa/escolhaVinculo.do?dispatch=listar")
 
         html = await page.content()
         vinculos = parse_vinculos_html(html)
@@ -311,6 +292,7 @@ async def select_vinculo(
         )
 
 
+@repetir_se_cair
 async def ensure_authenticated_portal(
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
@@ -349,11 +331,7 @@ async def ensure_authenticated_portal(
     # 2. Try navigating directly to Portal do Discente ONLY if we already have an active session or saved cookies
     if mgr.authenticated or settings.storage_state_path.is_file():
         try:
-            await page.goto(
-                f"{settings.base_url}/sigaa/verPortalDiscente.do",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
             await _bypass_intermediate_screens(page)
             await _resolve_vinculo_if_needed(mgr, page, ctx=ctx, allow_pause_for_visual_choice=False)
             cur_html = await page.content()
@@ -376,11 +354,7 @@ async def ensure_authenticated_portal(
         )
 
     logger.info(f"Autenticando sessão no SIGAA para '{mgr.username}'...")
-    await page.goto(
-        f"{settings.base_url}/sigaa/verTelaLogin.do",
-        wait_until="domcontentloaded",
-        timeout=settings.browser_timeout_ms,
-    )
+    await abrir_pagina(page, "/sigaa/verTelaLogin.do")
     await page.locator("input[name='user.login']").first.fill(mgr.username)
     await page.locator("input[name='user.senha']").first.fill(mgr.get_password_for_form())
     submit_btn = page.locator(
@@ -405,6 +379,7 @@ async def ensure_authenticated_portal(
     return page
 
 
+@repetir_se_cair
 async def invoke_portal_menu(
     page: Page,
     bean_substring: str,

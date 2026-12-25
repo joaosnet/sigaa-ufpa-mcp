@@ -17,6 +17,7 @@ from sigaa_mcp.parsers import (
     parse_frequencia_turma_html,
     parse_turmas_ofertadas_html,
 )
+from sigaa_mcp.rede import abrir_pagina, repetir_se_cair
 from sigaa_mcp.schemas import (
     ComparativoDisciplina,
     DisciplinaOfertada,
@@ -35,15 +36,8 @@ _CODIGO_COMPONENTE_RE = re.compile(r"^[A-Z]{2,}\d{2,}[A-Z0-9]*$")
 _SEMESTRE_RE = re.compile(r"^(\d{4})\.(\d)$")
 
 
-async def _goto(page: Page, path: str) -> None:
-    await page.goto(
-        f"{settings.base_url}{path}",
-        wait_until="domcontentloaded",
-        timeout=settings.browser_timeout_ms,
-    )
-
-
 # ---------------------------------------------------------------------------- frequência da turma virtual
+@repetir_se_cair
 async def _abrir_turma_virtual(page: Page, front_end_id: str) -> bool:
     """Enter a turma virtual from 'Todas as Turmas Virtuais' using its JSF frontEndIdTurma.
 
@@ -75,6 +69,17 @@ async def ler_frequencia_da_turma_aberta(page: Page) -> Optional[FrequenciaTurma
     return parse_frequencia_turma_html(await page.content())
 
 
+@repetir_se_cair
+async def _ler_frequencia_unlocked(page: Page, turma: TurmaHistorica) -> Optional[FrequenciaTurma]:
+    """Open one turma virtual and read its attendance; None when its menu has no 'Frequência'."""
+    if not await _abrir_turma_virtual(page, turma.front_end_id):
+        raise RuntimeError("Turma virtual não encontrada.")
+    freq = await ler_frequencia_da_turma_aberta(page)
+    if freq is None and not await page.locator("#formMenu").count():
+        raise RuntimeError("A página da turma virtual veio sem o menu.")
+    return freq
+
+
 async def _ler_frequencias_unlocked(
     page: Page,
     turmas: list[TurmaHistorica],
@@ -91,11 +96,7 @@ async def _ler_frequencias_unlocked(
             "turma": turma.turma,
         }
         try:
-            if not await _abrir_turma_virtual(page, turma.front_end_id):
-                raise RuntimeError("Turma virtual não encontrada.")
-            freq = await ler_frequencia_da_turma_aberta(page)
-            if freq is None and not await page.locator("#formMenu").count():
-                raise RuntimeError("A página da turma virtual veio sem o menu.")
+            freq = await _ler_frequencia_unlocked(page, turma)
             if freq is None:  # not a failure: this turma does not publish it
                 resultados.append(FrequenciaTurma(**base, erro="Menu 'Frequência' indisponível nesta turma."))
                 continue
@@ -151,7 +152,7 @@ async def _buscar_turmas_componente_unlocked(
     ctx: Any = None,
     mgr: Optional[SigaaSessionManager] = None,
 ) -> list[DisciplinaOfertada]:
-    await _goto(page, _PORTAL_PATH)
+    await abrir_pagina(page, _PORTAL_PATH)
     await invoke_portal_menu(page, "buscaTurmaBean.popularBuscaGeral", expect_navigation=True, ctx=ctx, session=mgr)
     chk_ap = page.locator("#form\\:checkAnoPeriodo")
     if not await chk_ap.is_checked():
@@ -261,7 +262,7 @@ async def comparar_disciplina_semestres_flow(
                 logger.warning(f"Falha ao consultar oferta de '{nome}' em {sem}: {exc}")
                 item.erro = str(exc)[:200]
             resultado.semestres.append(item)
-        await _goto(page, _PORTAL_PATH)
+        await abrir_pagina(page, _PORTAL_PATH)
 
     for item in resultado.semestres:
         for d in item.docentes:

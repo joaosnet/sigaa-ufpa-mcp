@@ -21,6 +21,7 @@ from sigaa_mcp.parsers import (
     parse_portal_discente,
     parse_turmas_ofertadas_html,
 )
+from sigaa_mcp.rede import abrir_pagina
 from sigaa_mcp.schemas import (
     AtividadePendente,
     AvisoTurma,
@@ -84,11 +85,7 @@ async def exportar_horarios_csv_flow(
                 at_res = parse_atestado_html(await page.content())
                 if at_res.turmas:
                     turmas = at_res.turmas
-                await page.goto(
-                    f"{settings.base_url}/sigaa/verPortalDiscente.do",
-                    wait_until="domcontentloaded",
-                    timeout=settings.browser_timeout_ms,
-                )
+                await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
             except Exception as exc:
                 logger.debug(f"Mantendo turmas do portal sem enriquecimento do atestado: {exc}")
 
@@ -323,18 +320,10 @@ async def listar_disciplinas_ofertadas_flow(
             res_html = await page.content()
             ofertadas = parse_turmas_ofertadas_html(res_html, enrolled_turmas=enrolled_turmas)
 
-            await page.goto(
-                f"{settings.base_url}/sigaa/verPortalDiscente.do",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
         else:
             # Public fallback when user has not authenticated yet
-            await page.goto(
-                f"{settings.base_url}/sigaa/public/turmas/listar.jsf?aba=p-ensino",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            await abrir_pagina(page, "/sigaa/public/turmas/listar.jsf?aba=p-ensino")
             pub_html = await page.content()
             matched_depto = _match_select_option(pub_html, "formTurma:inputDepto", termo)
             if not matched_depto:
