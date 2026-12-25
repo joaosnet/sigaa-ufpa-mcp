@@ -15,7 +15,6 @@ from sigaa_mcp.flows.turmas import _click_ava_menu_item
 from sigaa_mcp.parsers import (
     normalize_text,
     parse_frequencia_turma_html,
-    parse_todas_turmas_html,
     parse_turmas_ofertadas_html,
 )
 from sigaa_mcp.schemas import (
@@ -26,6 +25,7 @@ from sigaa_mcp.schemas import (
     SemestreDisciplinaComparada,
     TurmaHistorica,
 )
+from sigaa_mcp.semestre import Leitura
 from sigaa_mcp.session import SigaaSessionManager, session_manager
 
 _TODAS_TURMAS_PATH = "/sigaa/portais/discente/turmas.jsf"
@@ -98,28 +98,17 @@ async def consultar_frequencia_turmas_flow(
     semestre: Optional[str] = None,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[FrequenciaTurma]:
     """Read the live 'Mapa de Frequências' of turmas virtuais (default: most recent semester)."""
+    from sigaa_mcp.flows.turma_virtual import carregar_todas_turmas_unlocked, selecionar_turmas
+
     mgr = session or session_manager
     async with mgr.lock:
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await _goto(page, _TODAS_TURMAS_PATH)
-        todas = parse_todas_turmas_html(await page.content())
-        if not todas:
-            return []
-
-        alvo_sem = (semestre or "").strip()
-        if not alvo_sem and not disciplina_filtro:
-            semestres = [t.semestre for t in todas if t.semestre]
-            alvo_sem = max(semestres) if semestres else ""
-        filtro = normalize_text(disciplina_filtro) if disciplina_filtro else ""
-        selecionadas = [
-            t
-            for t in todas
-            if (not alvo_sem or t.semestre == alvo_sem)
-            and (not filtro or filtro in normalize_text(t.disciplina) or filtro == normalize_text(t.codigo))
-        ]
-        resultados = await _ler_frequencias_unlocked(page, selecionadas, ctx=ctx)
+        todas = await carregar_todas_turmas_unlocked(page, session=mgr)
+        turmas = selecionar_turmas(todas, disciplina_filtro, semestre, leitura)
+        resultados = await _ler_frequencias_unlocked(page, turmas, ctx=ctx)
         await _goto(page, _PORTAL_PATH)
         return resultados
 

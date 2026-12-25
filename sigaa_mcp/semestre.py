@@ -48,6 +48,13 @@ class EscolhaSemestre:
         return dados
 
 
+@dataclass
+class Leitura:
+    """Optional side channel of a flow, which returns only the list: how that list was read."""
+
+    escolha: EscolhaSemestre = EscolhaSemestre()
+
+
 def escolher_semestre(pedido: Optional[str], disponiveis: Iterable[str]) -> EscolhaSemestre:
     """Nothing asked → the most recent semester; 'todos' → every one; otherwise the one asked."""
     alvo = normalizar_semestre(pedido)

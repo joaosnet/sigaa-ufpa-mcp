@@ -28,6 +28,7 @@ from sigaa_mcp.schemas import (
     HorariosExportadosResumo,
     TurmaMatriculada,
 )
+from sigaa_mcp.semestre import Leitura
 from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, session_manager
 
 
@@ -123,6 +124,7 @@ async def listar_avisos_turmas_flow(
     ler_texto: bool = True,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[AvisoTurma]:
     """Gather class notices from the Portal do Discente and each Turma Virtual (AVA).
 
@@ -148,7 +150,7 @@ async def listar_avisos_turmas_flow(
         perfil, _, avisos_portal, _ = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
-        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre)
+        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre, leitura)
         conteudos = []
         for idx, turma in enumerate(turmas):
             await _report(ctx, 2 + idx / max(len(turmas), 1), 4, f"Consultando notícias da turma {turma.disciplina}...")
@@ -174,6 +176,7 @@ async def listar_atividades_pendentes_flow(
     disciplina_filtro: Optional[str] = None,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[AtividadePendente]:
     """Scan the Portal do Discente and AVA rooms for tasks, quizzes, and scheduled exams.
 
@@ -198,7 +201,7 @@ async def listar_atividades_pendentes_flow(
         perfil, _, _, atividades_portal = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
-        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre)
+        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre, leitura)
         conteudos = []
         for idx, turma in enumerate(turmas):
             await _report(

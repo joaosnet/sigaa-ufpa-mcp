@@ -39,7 +39,7 @@ from sigaa_mcp.parsers_ava import (
     parse_ava_ultima_noticia_html,
     ava_secao_vazia,
 )
-from sigaa_mcp.semestre import escolher_semestre
+from sigaa_mcp.semestre import Leitura, escolher_semestre
 from sigaa_mcp.schemas import (
     SecaoNaoLida,
     ArquivoBaixado,
@@ -69,11 +69,13 @@ def selecionar_turmas(
     todas: list[TurmaHistorica],
     disciplina: Optional[str] = None,
     semestre: Optional[str] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[TurmaHistorica]:
     """Pick turmas by discipline/semester.
 
     - ``semestre`` = 'AAAA.P' → that semester; 'todos' → every semester.
     - no ``semestre`` → most recent semester among the matches (so 'Circuitos' taken 3× → the latest one).
+    - ``leitura`` → receives the semester that was really used.
     """
     filtro = normalize_text(disciplina) if disciplina else ""
     candidatas = [
@@ -82,6 +84,8 @@ def selecionar_turmas(
         if not filtro or filtro in normalize_text(t.disciplina) or filtro == normalize_text(t.codigo)
     ]
     escolha = escolher_semestre(semestre, [t.semestre for t in candidatas])
+    if leitura is not None:
+        leitura.escolha = escolha
     return [t for t in candidatas if escolha.aceita(t.semestre)]
 
 
@@ -238,6 +242,7 @@ async def ler_turmas_virtuais_flow(
     limite_turmas: int = 10,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[ConteudoTurmaVirtual]:
     """Read tópicos, notícias, arquivos, referências, avaliações, tarefas and questionários of turmas virtuais."""
     mgr = session or session_manager
@@ -245,6 +250,9 @@ async def ler_turmas_virtuais_flow(
     async with mgr.lock:
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
         selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre)
+        if leitura is not None:
+            # The list is still open: read it again, without a new visit, only to record the semester used.
+            selecionar_turmas(parse_todas_turmas_html(await page.content()), disciplina, semestre, leitura)
         selecionadas = selecionadas[: max(1, limite_turmas)]
         resultados: list[ConteudoTurmaVirtual] = []
         for idx, turma in enumerate(selecionadas):
