@@ -88,6 +88,7 @@ class SigaaFalso:
         self.recusas: dict[str, int] = {}
         self.sem_menu: set[str] = set()
         self.sem_link = False
+        self.texto_noticia = "Texto completo do aviso."
         self.logado = True
         self.expira_em = ""
         self.tela, self.url = "portal", f"{settings.base_url}/sigaa/verPortalDiscente.do"
@@ -168,7 +169,7 @@ class SigaaFalso:
                 )
             )
         if self.tela == "noticia":
-            corpo = "<table><tr><th>Texto:</th><td>Texto completo do aviso.</td></tr></table>"
+            corpo = f"<table><tr><th>Texto:</th><td>{self.texto_noticia}</td></tr></table>"
         elif self.tela == "frequencia":
             corpo = (
                 "<table class='listing'><tr><th>Data</th></tr><tr><td>02/09/2030</td><td>2 Falta(s)</td></tr></table>"

@@ -462,6 +462,26 @@ async def test_itens_com_o_mesmo_titulo_nao_se_confundem(sigaa):
     assert (await sigaa.ler(desde="2030-03-20 14:00"))["total_novidades"] == 0
 
 
+async def test_aviso_postado_duas_vezes_aparece_uma_vez(sigaa):
+    await sigaa.ler()
+    sigaa.secoes = {"noticias": [aviso(), aviso(), aviso("Outro aviso")]}
+    resposta = await sigaa.ler()
+    assert _titulos(resposta) == ["Aula de revisão", "Outro aviso"] and resposta["total_novidades"] == 2
+
+
+async def test_mesmo_titulo_com_outro_texto_sao_dois_avisos(sigaa, monkeypatch):
+    textos = iter(["Sala 1.", "Sala 2."])
+
+    async def abrir(page, turma, aviso):
+        return {"data": "20/03/2030 10:01", "texto": next(textos)}
+
+    await sigaa.ler()
+    monkeypatch.setattr(nv, "_abrir_aviso", abrir)
+    sigaa.secoes = {"noticias": [aviso(), aviso()]}
+    resposta = await sigaa.ler()
+    assert sorted(n["texto"] for n in resposta["novidades"]) == ["Sala 1.", "Sala 2."]
+
+
 def test_aviso_repetido_no_mesmo_dia_nao_toma_a_chave_do_antigo():
     antigo, novo = aviso(data="20/03/2030"), aviso(data="20/03/2030 18:00")
     [chave] = nv._itens("noticias", [antigo])
@@ -769,6 +789,14 @@ async def test_paginas_abertas_numa_leitura_completa(uma_turma):
     assert await chamar("consultar_novidades") and uma_turma.abertas == []
     await chamar("consultar_novidades", idade_maxima_min=0)
     assert uma_turma.abertas == [*leitura, *diploma], "sem aviso novo, nenhum texto é aberto"
+
+
+async def test_texto_do_aviso_so_e_cortado_quando_passa_do_limite(uma_turma):
+    for tamanho, final in ((nv.MAX_TEXTO, "a"), (nv.MAX_TEXTO + 1, f"… [cortado, {nv.MAX_TEXTO + 1} caracteres]")):
+        uma_turma.texto_noticia = "a" * tamanho
+        estado.caminho().unlink(missing_ok=True)
+        [novo] = (await chamar("consultar_novidades", incluir_diploma=False))["novidades"]
+        assert novo["texto"].startswith("a" * nv.MAX_TEXTO) and novo["texto"].endswith(final), tamanho
 
 
 async def test_uma_recusa_em_qualquer_pagina_nao_muda_a_resposta(uma_turma):

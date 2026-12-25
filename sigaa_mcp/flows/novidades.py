@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -35,7 +35,7 @@ from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, 
 LIMITE_S = 240.0
 JANELA_PADRAO = timedelta(days=7)
 JANELA_MAXIMA = timedelta(days=estado.DIAS_GUARDADOS)
-MAX_TEXTO = 600
+MAX_TEXTO = 1500
 _ATIVIDADES = {"tarefas": "tarefa", "questionarios": "questionario", "avaliacoes": "avaliacao"}
 SECOES = ("noticias", "arquivos", *_ATIVIDADES)
 _CAMPOS_NOTA = {
@@ -570,6 +570,18 @@ def _pendencias(turmas: Iterable[dict]) -> list[dict]:
     return [p for _, p in sorted(abertas, key=lambda par: par[0])]
 
 
+def _sem_copias(novidades: Iterable[dict]) -> Iterator[dict]:
+    """A notice posted twice on the same day with the same words is told once."""
+    vistos = set()
+    for n in novidades:
+        if n["tipo"] == "aviso" and n.get("texto"):
+            aviso = (n["_turma"], normalize_text(n["titulo"]), n.get("data", "")[:10], n["texto"])
+            if aviso in vistos:
+                continue
+            vistos.add(aviso)
+        yield n
+
+
 def _resposta(registro: dict, semestre: str, passada: _Passada, erro: str = "") -> dict:
     sem = registro["semestres"][semestre]
     turmas = _ativos(sem.get("turmas"))
@@ -579,7 +591,7 @@ def _resposta(registro: dict, semestre: str, passada: _Passada, erro: str = "") 
     faltas = {(n["_codigo"], str(n["agora"])) for n in guardadas if n["tipo"] == "faltas" and "fonte" not in n}
     novidades = [
         {c: v for c, v in n.items() if c != "semestre" and not c.startswith("_")}
-        for n in sorted(guardadas, key=lambda n: n["visto_em"], reverse=True)
+        for n in _sem_copias(sorted(guardadas, key=lambda n: n["visto_em"], reverse=True))
         if _na_janela(n, passada.desde) and not ("fonte" in n and (n["_codigo"], n["agora"]) in faltas)
     ]
     resposta: dict = {
