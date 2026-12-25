@@ -147,12 +147,9 @@ def create_mcp_server() -> FastMCP:
         name="SIGAA UFPA Automator",
         version="2.0.0",
         instructions=(
-            "Servidor MCP determinístico (zero tokens de IA externa) para o SIGAA da Universidade Federal do Pará (UFPA). "
-            "Suporta Login Visual seguro (`abrir_login_sigaa` ou portal local `/login`) sem expor senha ao chat/LLM, "
-            "4 aplicativos interativos (`abrir_login_sigaa`, `abrir_painel_academico`, `abrir_explorador_turmas`, "
-            "`abrir_estudio_perfil`), emissão de documentos oficiais em PDF (Histórico e Atestado), boletim de notas/faltas, "
-            "grade horária em CSV com detecção de choque de horários e atualização opcional de perfil. "
-            "Campo ausente na resposta = vazio no SIGAA."
+            "SIGAA da UFPA. Para saber o que há de novo, comece por `consultar_novidades` (notas, faltas, avisos, "
+            "arquivos e prazos). Diploma: `consultar_diploma`. Sem login: `abrir_login_sigaa`, e nunca peça a senha no "
+            "chat. Campo ausente na resposta = vazio no SIGAA."
         ),
         lifespan=server_lifespan,
         middleware=[
