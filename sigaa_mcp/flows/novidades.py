@@ -19,15 +19,15 @@ from loguru import logger
 from playwright.async_api import Page
 
 from sigaa_mcp import estado
-from sigaa_mcp.auth import ensure_authenticated_portal
+from sigaa_mcp.auth import _is_login_screen, ensure_authenticated_portal
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _report, ler_boletim_unlocked
 from sigaa_mcp.flows.frequencia import ler_frequencia_da_turma_aberta
 from sigaa_mcp.flows.turma_virtual import _ir_para_secao, carregar_todas_turmas_unlocked, ler_turma_unlocked
 from sigaa_mcp.parsers import normalize_text, parse_ava_noticias_html
 from sigaa_mcp.parsers_ava import parse_ava_noticia_view_html
-from sigaa_mcp.schemas import ConteudoTurmaVirtual, FrequenciaTurma, NotaDisciplina, TurmaHistorica
-from sigaa_mcp.semestre import TODOS, EscolhaSemestre, escolher_semestre, normalizar_semestre
+from sigaa_mcp.schemas import ConteudoTurmaVirtual, FrequenciaTurma, NotaDisciplina, SecaoNaoLida, TurmaHistorica
+from sigaa_mcp.semestre import TODOS, Leitura, escolher_semestre, normalizar_semestre
 from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, session_manager
 
 LIMITE_S = 240.0
@@ -61,37 +61,37 @@ async def consultar_novidades_flow(
     pedido = normalizar_semestre(semestre)
     if pedido == TODOS:
         raise ValueError("As novidades são de um semestre por vez: use 'AAAA.P' ou deixe em branco para o mais recente.")
-    leitura = _Leitura(session or session_manager, inicio, ctx)
-    registro = estado.ler_conta(leitura.conta)
+    passada = _Passada(session or session_manager, inicio, ctx)
+    registro = estado.ler_conta(passada.conta)
     usado = pedido or registro.get("semestre_recente", "")
     if _recente(registro, usado, idade_maxima_min):
         return _resposta(registro, usado, inicio)
 
     erro, limite = "", asyncio.timeout(LIMITE_S)
     try:
-        async with limite, leitura.mgr.lock:
-            escolha = await leitura.ler(pedido)
-        if escolha.inexistente:
-            return {**escolha.resumo(), "aviso": "O SIGAA não mostra turmas nem notas suas neste semestre."}
+        async with limite, passada.mgr.lock:
+            await passada.ler(pedido)
+        if passada.leitura.escolha.inexistente:
+            return passada.leitura.resumo() | {"aviso": "O SIGAA não mostra turmas nem notas suas neste semestre."}
     except AuthenticationRequiredError:
         raise
     except Exception as exc:
         erro = f"passou do limite de {LIMITE_S:.0f} s" if limite.expired() else _curto(exc)
         logger.warning(f"Leitura das novidades interrompida: {erro}")
-        if leitura.semestre:
-            for secao, turma in leitura.falta:
-                leitura.falhou(secao, erro, turma)
+        if passada.semestre:
+            for secao, turma in passada.falta:
+                passada.falhou(secao, erro, turma)
         else:
-            leitura.nao_lido.clear()  # nothing was read: ``erro`` says it all
+            passada.leitura.nao_lido.clear()  # nothing was read: ``erro`` says it all
 
-    registro = leitura.registro or estado.ler_conta(leitura.conta)
+    registro = passada.registro or estado.ler_conta(passada.conta)
     semestres = registro.get("semestres", {})
-    usado = leitura.semestre or pedido or registro.get("semestre_recente") or max(semestres, default="")
+    usado = passada.semestre or pedido or registro.get("semestre_recente") or max(semestres, default="")
     if usado not in semestres:
         raise RuntimeError(
             f"Não foi possível ler o SIGAA ({erro}) e ainda não há leitura guardada para responder sem ele."
         )
-    return _resposta(registro, usado, inicio, leitura, erro)
+    return _resposta(registro, usado, inicio, passada, erro)
 
 
 def interpretar_desde(valor: Optional[str]) -> datetime:
@@ -198,18 +198,22 @@ def _na_janela(novidade: dict, desde: datetime) -> bool:
 
 
 @dataclass
-class _Leitura:
+class _Passada:
     """One pass over SIGAA: what it saved, what it could not read and what is still ahead."""
 
     mgr: SigaaSessionManager
     desde: datetime
     ctx: Any = None
-    semestre: str = ""
     primeira: bool = False
     registro: dict = field(default_factory=dict)
     falta: list[tuple[str, str]] = field(default_factory=list)
-    nao_lido: list[dict] = field(default_factory=list)
-    textos_nao_lidos: list[dict] = field(default_factory=list)
+    leitura: Leitura = field(default_factory=Leitura)
+    textos_nao_lidos: list[SecaoNaoLida] = field(default_factory=list)
+
+    @property
+    def semestre(self) -> str:
+        """Blank until the pages show which semester is being read."""
+        return self.leitura.escolha.usado
 
     @property
     def conta(self) -> str:
@@ -217,7 +221,7 @@ class _Leitura:
         return estado.codigo_conta(self.mgr.username or self.mgr.perfil_atual.matricula, self.mgr.preferred_matricula)
 
     def falhou(self, secao: str, motivo: str, turma: str = "") -> None:
-        self.nao_lido.append({"turma": turma, "secao": secao, "motivo": motivo})
+        self.leitura.nao_lido.append(SecaoNaoLida(turma=turma, secao=secao, motivo=motivo))
 
     def guardar(self, mudar: Callable[[dict, Callable[..., None]], None]) -> None:
         """Save one step: ``mudar`` receives the account as it is on disk and a function that adds a change."""
@@ -233,22 +237,22 @@ class _Leitura:
 
         self.registro = estado.atualizar_conta(self.conta, aplicar)
 
-    async def ler(self, pedido: str) -> EscolhaSemestre:
+    async def ler(self, pedido: str) -> None:
         """Grades, list of turmas and every turma of the semester. Caller holds ``mgr.lock``."""
-        page = await ensure_authenticated_portal(ctx=self.ctx, session=self.mgr)
+        page = await ensure_authenticated_portal(ctx=self.ctx, session=self.mgr, fresh=True)
         notas = await self._tentar("notas", ler_boletim_unlocked(page, ctx=self.ctx, session=self.mgr))
         turmas = await self._tentar("turmas", carregar_todas_turmas_unlocked(page, session=self.mgr))
         lidas = [*(notas or []), *(turmas or [])]
         guardados = estado.ler_conta(self.conta).get("semestres", {})
         escolha = escolher_semestre(pedido, [*(i.semestre for i in lidas), *guardados])
-        if not lidas or (escolha.inexistente and self.nao_lido):
-            raise RuntimeError(self.nao_lido[0]["motivo"])
-        if escolha.inexistente:
-            return escolha
+        if not lidas or (escolha.inexistente and self.leitura.nao_lido):
+            raise RuntimeError(self.leitura.nao_lido[0].motivo)
         if not escolha.usado:
             raise RuntimeError("nenhum semestre reconhecido nas páginas")
+        self.leitura.escolha = escolha
+        if escolha.inexistente:
+            return
 
-        self.semestre = escolha.usado
         abertas = [t for t in turmas or [] if t.semestre == self.semestre]
         self.falta = [("todas", t.disciplina) for t in abertas]
         self.guardar(partial(self._guardar_base, escolha.disponiveis[0], notas, turmas))
@@ -258,10 +262,9 @@ class _Leitura:
                 self.falta[0] = ("noticias", turma.disciplina)
                 await self._ler_textos(page, turma)
             self.falta.pop(0)
-        if not self.nao_lido:
+        if self.leitura.completa:
             hora = f"{estado.agora():{estado.FORMATO_HORA}}"
             self.guardar(lambda registro, _: registro["semestres"][self.semestre].update(lido_em=hora))
-        return escolha
 
     async def _tentar(self, secao: str, leitura: Awaitable[list]) -> Optional[list]:
         try:
@@ -340,12 +343,14 @@ class _Leitura:
         """Sections and attendance of a turma that is opened once; False when nothing of it was read."""
         lido = await ler_turma_unlocked(page, turma, SECOES, limite_noticias=1000, ler_texto_noticias=False)
         if not lido.secoes_lidas:
-            motivo = _curto(lido.nao_lido[0].motivo) if lido.nao_lido else "a turma abriu sem o menu"
-            self.falhou("todas", motivo, turma.disciplina)
+            motivo = lido.nao_lido[0].motivo if lido.nao_lido else "a turma abriu sem nenhuma destas seções no menu"
+            self.falhou("todas", _curto(motivo), turma.disciplina)
             return False
         motivos, freq = {n.secao: _curto(n.motivo) for n in lido.nao_lido}, None
         try:
             freq = await ler_frequencia_da_turma_aberta(page)
+            if freq is None and not await page.locator("#formMenu").count():
+                raise RuntimeError("A página da turma virtual veio sem o menu.")
         except AuthenticationRequiredError:
             raise
         except Exception as exc:
@@ -410,7 +415,7 @@ class _Leitura:
                 raise
             except Exception as exc:
                 motivo = f"Texto de '{aviso['titulo']}': {_curto(exc)}"
-                self.textos_nao_lidos.append({"turma": turma.disciplina, "secao": "noticias", "motivo": motivo})
+                self.textos_nao_lidos.append(SecaoNaoLida(turma=turma.disciplina, secao="noticias", motivo=motivo))
                 lido = None
             self.guardar(partial(_guardar_texto, aviso, lido))
 
@@ -479,8 +484,13 @@ async def _abrir_aviso(page: Page, turma: TurmaHistorica, aviso: dict) -> dict:
         raise RuntimeError("aviso sem link para abrir")
     async with page.expect_navigation(wait_until="domcontentloaded", timeout=settings.browser_timeout_ms):
         await links.nth(chaves.index(aviso["_chave"])).click()
-    titulo, data, texto = parse_ava_noticia_view_html(await page.content())
-    if not normalize_text(titulo).startswith(normalize_text(aviso["titulo"]).rstrip(" .")):
+    html = await page.content()
+    if _is_login_screen(page.url, html):
+        raise RuntimeError("a sessão do SIGAA expirou")
+    titulo, data, texto = parse_ava_noticia_view_html(html)
+    if not (titulo or texto):
+        raise RuntimeError("a página do aviso veio sem título e sem texto")
+    if titulo and not normalize_text(titulo).startswith(normalize_text(aviso["titulo"]).rstrip(" .")):
         raise RuntimeError("o SIGAA abriu outro aviso")
     if len(texto) > MAX_TEXTO:
         texto = f"{texto[:MAX_TEXTO].rstrip()}… [cortado, {len(texto)} caracteres]"
@@ -506,7 +516,7 @@ def _pendencias(turmas: Iterable[dict]) -> list[dict]:
 
 
 def _resposta(
-    registro: dict, semestre: str, desde: datetime, leitura: Optional[_Leitura] = None, erro: str = ""
+    registro: dict, semestre: str, desde: datetime, passada: Optional[_Passada] = None, erro: str = ""
 ) -> dict:
     sem = registro["semestres"][semestre]
     turmas = _ativos(sem.get("turmas"))
@@ -518,8 +528,9 @@ def _resposta(
         for n in sorted(guardadas, key=lambda n: n["visto_em"], reverse=True)
         if _na_janela(n, desde) and not ("fonte" in n and (n["_codigo"], n["agora"]) in faltas)
     ]
+    nao_lido = [*passada.leitura.nao_lido, *passada.textos_nao_lidos] if passada else []
     resposta: dict = {"lido_em": sem.get("lido_em"), "desde": f"{desde:{estado.FORMATO_HORA}}", "semestre": semestre}
-    if leitura and leitura.primeira:
+    if passada and passada.primeira:
         resposta["primeira_leitura"] = True
         resposta["contagens"] = {"disciplinas": len(sem.get("disciplinas", {}))} | {
             secao: sum(len(_ativos(t.get(secao))) for t in turmas) for secao in SECOES
@@ -528,6 +539,6 @@ def _resposta(
         "total_novidades": len(novidades),
         "novidades": novidades,
         "pendencias": _pendencias(turmas),
-        "nao_lido": [*leitura.nao_lido, *leitura.textos_nao_lidos] if leitura else [],
+        "nao_lido": [n.model_dump() for n in nao_lido],
         "erro": erro,
     }

@@ -88,6 +88,8 @@ async def server_lifespan(_server: FastMCP) -> AsyncIterator[dict[str, object]]:
 
 CACHED_READ_TOOLS = [
     "consultar_notas_frequencia",
+    "consultar_frequencia_turmas",
+    "ler_turma_virtual",
     "listar_avisos_turmas",
     "listar_atividades_pendentes",
     "listar_disciplinas_ofertadas",
@@ -124,6 +126,21 @@ class TextOnlyWithoutUiMiddleware(Middleware):
         return ToolResult(content=result.content, meta=result.meta, is_error=result.is_error)
 
 
+class CompleteOnlyCachingMiddleware(ResponseCachingMiddleware):
+    """Never keep an answer that a new call may improve: a section was not read, or the login is missing."""
+
+    async def on_call_tool(self, context: MiddlewareContext, call_next: CallNext) -> ToolResult:
+        async def read(context: MiddlewareContext) -> ToolResult | list[ToolResult]:
+            result = await call_next(context)
+            text = "".join(getattr(block, "text", "") for block in getattr(result, "content", None) or [])
+            # JSON escapes the quotes inside a value, so only a real field matches.
+            incomplete = '"nao_lido":' in text or '"autenticado":false' in text
+            return [result] if incomplete else result  # the cache stores nothing but a bare ToolResult
+
+        result = await super().on_call_tool(context, read)
+        return result[0] if isinstance(result, list) else result
+
+
 def create_mcp_server() -> FastMCP:
     """Construct and wire the complete FastMCP 4.1 server instance."""
     server = FastMCP(
@@ -143,7 +160,7 @@ def create_mcp_server() -> FastMCP:
             ErrorHandlingMiddleware(logger=_stdlib_logger, include_traceback=False),
             TimingMiddleware(logger=_stdlib_logger),
             AppOnlyVisibilityMiddleware(),
-            ResponseCachingMiddleware(
+            CompleteOnlyCachingMiddleware(
                 cache_storage=cache_store,
                 call_tool_settings=CallToolSettings(
                     enabled=True,

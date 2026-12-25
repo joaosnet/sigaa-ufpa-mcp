@@ -481,7 +481,7 @@ def build_avisos_prefab_app(avisos: list[AvisoTurma]) -> PrefabApp:
     return PrefabApp(title="Avisos das Turmas SIGAA", view=view)
 
 
-def build_atividades_prefab_app(atividades: list[AtividadePendente]) -> PrefabApp:
+def build_atividades_prefab_app(atividades: list[AtividadePendente], completa: bool = True) -> PrefabApp:
     rows = [
         {
             "prazo": a.prazo or "-",
@@ -498,10 +498,14 @@ def build_atividades_prefab_app(atividades: list[AtividadePendente]) -> PrefabAp
                 CardTitle(f"Atividades, Questionários e Avaliações ({len(atividades)})")
                 CardDescription(" Monitoramento consolidado do Portal do Discente e salas virtuais (AVA).")
             with CardContent():
-                if not rows:
+                if not rows and completa:
                     with Alert(variant="success"):
                         AlertTitle("Nenhuma pendência aberta encontrada")
                         AlertDescription("Não há tarefas ou questionários pendentes nas turmas matriculadas.")
+                elif not rows:
+                    with Alert(variant="warning"):
+                        AlertTitle("Não deu para confirmar se há pendências")
+                        AlertDescription("Nenhuma turma corresponde ao pedido, ou parte delas não foi lida.")
                 else:
                     DataTable(
                         columns=[

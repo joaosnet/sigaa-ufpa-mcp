@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from loguru import logger
 from playwright.async_api import Page
 
-from sigaa_mcp.auth import ensure_authenticated_portal, invoke_portal_menu
+from sigaa_mcp.auth import _is_login_screen, ensure_authenticated_portal, invoke_portal_menu
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _maybe_upload_to_drive, _report
 from sigaa_mcp.parsers import (
@@ -28,14 +28,16 @@ from sigaa_mcp.schemas import (
     HorariosExportadosResumo,
     TurmaMatriculada,
 )
+from sigaa_mcp.semestre import Leitura
 from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, session_manager
 
 
 async def _click_ava_menu_item(page: Page, keyword: str) -> bool:
     """Follow a left-menu link of SIGAA's AVA ('#formMenu'), also inside collapsed RichFaces accordions.
 
-    False means the menu has no such link. A link that exists but does not load raises, so a failure
-    is never mistaken for a section without items. The AVA pages are complete at 'domcontentloaded'.
+    False means the menu has no such link. A link that does not load, or that lands on the login screen,
+    raises: a failure is never mistaken for a section without items. The AVA pages are complete at
+    'domcontentloaded'.
     """
     js = """(kw) => {
         const root = document.getElementById('formMenu') || document;
@@ -54,6 +56,8 @@ async def _click_ava_menu_item(page: Page, keyword: str) -> bool:
         return False
     async with page.expect_navigation(wait_until="domcontentloaded", timeout=20000):
         await link.evaluate("a => a.click()")
+    if _is_login_screen(page.url, await page.content()):
+        raise RuntimeError("A sessão do SIGAA expirou.")
     return True
 
 
@@ -66,12 +70,7 @@ async def exportar_horarios_csv_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 3, "Lendo turmas e horários matriculados no Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         portal_html = await page.content()
         perfil, turmas, _, _ = parse_portal_discente(portal_html, base_url=settings.base_url)
         mgr.perfil_atual = perfil
@@ -123,6 +122,7 @@ async def listar_avisos_turmas_flow(
     ler_texto: bool = True,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[AvisoTurma]:
     """Gather class notices from the Portal do Discente and each Turma Virtual (AVA).
 
@@ -139,16 +139,12 @@ async def listar_avisos_turmas_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Coletando últimas atualizações do Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         perfil, _, avisos_portal, _ = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
-        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre)
+        leitura = leitura or Leitura()
+        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre, leitura)
         conteudos = []
         for idx, turma in enumerate(turmas):
             await _report(ctx, 2 + idx / max(len(turmas), 1), 4, f"Consultando notícias da turma {turma.disciplina}...")
@@ -157,12 +153,8 @@ async def listar_avisos_turmas_flow(
                     page, turma, ["noticias"], limite_noticias=max(1, limite_por_turma), ler_texto_noticias=ler_texto
                 )
             )
+        leitura.nao_lido.extend(n for c in conteudos for n in c.nao_lido)
 
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
         avisos = consolidar_avisos(avisos_portal, conteudos, disciplina_filtro or "")
         await _report(ctx, 4, 4, f"{len(avisos)} avisos/notícias consolidados.")
         return avisos
@@ -174,6 +166,7 @@ async def listar_atividades_pendentes_flow(
     disciplina_filtro: Optional[str] = None,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[AtividadePendente]:
     """Scan the Portal do Discente and AVA rooms for tasks, quizzes, and scheduled exams.
 
@@ -189,16 +182,12 @@ async def listar_atividades_pendentes_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Verificando painel 'Minhas Atividades' no Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         perfil, _, _, atividades_portal = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
-        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre)
+        leitura = leitura or Leitura()
+        turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre, leitura)
         conteudos = []
         for idx, turma in enumerate(turmas):
             await _report(
@@ -206,12 +195,8 @@ async def listar_atividades_pendentes_flow(
                 f"Inspecionando tarefas, questionários e avaliações em {turma.disciplina}...",
             )
             conteudos.append(await ler_turma_unlocked(page, turma, ["tarefas", "questionarios", "avaliacoes"]))
+        leitura.nao_lido.extend(n for c in conteudos for n in c.nao_lido)
 
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
         todas = consolidar_atividades(atividades_portal, conteudos)
         if not incluir_concluidas:
             todas = [a for a in todas if not a.concluida]

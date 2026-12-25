@@ -24,6 +24,7 @@ from sigaa_mcp.schemas import (
 )
 from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager
 from sigaa_mcp.ui_components import serialize_summary_json
+from tests.sigaa_falso import chamar, sigaa as sigaa_simulado  # noqa: F401
 
 
 def nota(codigo="AB00001", disciplina="Exemplo", semestre="2030.1", situacao="MATRICULADO", **campos):
@@ -67,6 +68,7 @@ class LeiturasFalsas:
         self.fora_do_menu: set[str] = set()
         self.falhas: dict[str, Exception] = {}
         self.demora: dict[str, float] = {}
+        self.menus_na_pagina = 1
         self.paginas: list[str] = []
 
     async def ler(self, horas: float = 1, **opcoes) -> dict:
@@ -82,8 +84,17 @@ class LeiturasFalsas:
         if pagina in self.falhas:
             raise self.falhas[pagina]
 
-    async def portal(self, ctx=None, session=None):
+    async def portal(self, ctx=None, session=None, fresh=False):
+        assert fresh, "as notas saem de um portal recém-aberto"
         await self.abrir("portal")
+        return self
+
+    def locator(self, seletor):
+        assert seletor == "#formMenu"
+        return self
+
+    async def count(self):
+        return self.menus_na_pagina
 
     async def boletim(self, page, ctx=None, session=None):
         await self.abrir("notas")
@@ -373,7 +384,15 @@ async def test_turma_que_nao_abre_nao_derruba_as_outras(sigaa):
 
     sigaa.falhas, sigaa.fora_do_menu = {}, set(nv.SECOES)
     resposta = await sigaa.ler()
-    assert [n["motivo"] for n in resposta["nao_lido"]] == ["a turma abriu sem o menu"] * 2
+    assert [n["motivo"] for n in resposta["nao_lido"]] == ["a turma abriu sem nenhuma destas seções no menu"] * 2
+
+
+async def test_frequencia_fora_do_menu_so_vale_com_o_menu_na_pagina(sigaa):
+    sigaa.freq = None
+    assert "nao_lido" not in await sigaa.ler(), "a turma pode não publicar a frequência"
+    sigaa.menus_na_pagina = 0
+    [falha] = (await sigaa.ler())["nao_lido"]
+    assert (falha["secao"], falha["motivo"]) == ("frequencia", "A página da turma virtual veio sem o menu.")
 
 
 async def test_paginas_que_voltam_sem_o_que_ja_tinham(sigaa):
@@ -603,6 +622,49 @@ async def test_cada_conta_tem_o_seu_estado(sigaa):
     assert (await sigaa.ler())["primeira_leitura"] is True
     sigaa.mgr._username = "usuario.exemplo"
     assert _titulos(await sigaa.ler()) == ["Lista 5"]
+
+
+# ---------------------------------------------------------------------------- páginas do SIGAA simulado
+@pytest.fixture
+def uma_turma(sigaa_simulado, tmp_path, monkeypatch):
+    """The real flows over the invented pages of ``tests/sigaa_falso.py``: one turma with one notice."""
+    monkeypatch.setattr(settings, "storage_state_path", tmp_path / "storage_state.json")
+    monkeypatch.setattr(estado, "agora", lambda: datetime(2030, 9, 10, 12, 0))
+    sigaa_simulado.turmas = sigaa_simulado.turmas[:1]
+    return sigaa_simulado
+
+
+async def test_paginas_abertas_numa_leitura_completa(uma_turma):
+    leitura = "portal boletim turmas turma noticias arquivos tarefas questionarios avaliacoes frequencia".split()
+    resposta = await chamar("consultar_novidades")
+    assert uma_turma.abertas == [*leitura, "noticias", "noticia"]
+    [novo] = resposta["novidades"]
+    assert (novo["titulo"], novo["texto"]) == ("Aviso 1", "Texto completo do aviso.")
+    assert "nao_lido" not in resposta and resposta["lido_em"] == "2030-09-10 12:00"
+
+    uma_turma.abertas.clear()
+    assert await chamar("consultar_novidades") and uma_turma.abertas == []
+    await chamar("consultar_novidades", idade_maxima_min=0)
+    assert uma_turma.abertas == leitura, "sem aviso novo, nenhum texto é aberto"
+
+
+@pytest.mark.parametrize(
+    "problema, motivo",
+    [
+        ({"expira_em": "noticia"}, "a sessão do SIGAA expirou"),
+        ({"falhas": {"noticia"}}, "tempo esgotado"),
+        ({"sem_link": True}, "aviso sem link para abrir"),
+    ],
+)
+async def test_texto_de_aviso_que_nao_abre_e_relatado(uma_turma, problema, motivo):
+    for nome, valor in problema.items():
+        setattr(uma_turma, nome, valor)
+    resposta = await chamar("consultar_novidades")
+    assert resposta["nao_lido"] == [
+        {"turma": "EXEMPLO A", "secao": "noticias", "motivo": f"Texto de 'Aviso 1': {motivo}"}
+    ]
+    [novo] = resposta["novidades"]
+    assert novo["texto_nao_lido"] is True and "texto" not in novo
 
 
 async def test_ferramenta_pede_login_e_explica_erros(sigaa):

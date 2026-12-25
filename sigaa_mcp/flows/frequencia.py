@@ -8,14 +8,13 @@ from typing import Any, Optional
 from loguru import logger
 from playwright.async_api import Page
 
-from sigaa_mcp.auth import ensure_authenticated_portal, invoke_portal_menu
+from sigaa_mcp.auth import _is_login_screen, ensure_authenticated_portal, invoke_portal_menu
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _report, consultar_notas_frequencia_flow
 from sigaa_mcp.flows.turmas import _click_ava_menu_item
 from sigaa_mcp.parsers import (
     normalize_text,
     parse_frequencia_turma_html,
-    parse_todas_turmas_html,
     parse_turmas_ofertadas_html,
 )
 from sigaa_mcp.schemas import (
@@ -23,10 +22,12 @@ from sigaa_mcp.schemas import (
     DisciplinaOfertada,
     FrequenciaTurma,
     NotaDisciplina,
+    SecaoNaoLida,
     SemestreDisciplinaComparada,
     TurmaHistorica,
 )
-from sigaa_mcp.session import SigaaSessionManager, session_manager
+from sigaa_mcp.semestre import Leitura
+from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, session_manager
 
 _TODAS_TURMAS_PATH = "/sigaa/portais/discente/turmas.jsf"
 _PORTAL_PATH = "/sigaa/verPortalDiscente.do"
@@ -44,13 +45,23 @@ async def _goto(page: Page, path: str) -> None:
 
 # ---------------------------------------------------------------------------- frequência da turma virtual
 async def _abrir_turma_virtual(page: Page, front_end_id: str) -> bool:
-    """Enter a turma virtual from 'Todas as Turmas Virtuais' using its JSF frontEndIdTurma."""
-    await _goto(page, _TODAS_TURMAS_PATH)
+    """Enter a turma virtual from 'Todas as Turmas Virtuais' using its JSF frontEndIdTurma.
+
+    A list that is still open is used as it is. The address does not tell it from a turma, because a JSF
+    postback keeps it; '#formMenu', the menu of the turma, does.
+    """
+    from sigaa_mcp.flows.turma_virtual import carregar_todas_turmas_unlocked
+
     link = page.locator(f"a[onclick*='{front_end_id}']").first
-    if await link.count() == 0:
-        return False
+    lista_aberta = _TODAS_TURMAS_PATH in page.url and not await page.locator("#formMenu").count()
+    if not (lista_aberta and await link.count()):
+        await carregar_todas_turmas_unlocked(page)  # logs in again when the session has expired
+        if not await link.count():
+            return False
     async with page.expect_navigation(wait_until="domcontentloaded", timeout=settings.browser_timeout_ms):
         await link.click()
+    if _is_login_screen(page.url, await page.content()):
+        raise RuntimeError("A sessão do SIGAA expirou.")
     return True
 
 
@@ -67,6 +78,7 @@ async def ler_frequencia_da_turma_aberta(page: Page) -> Optional[FrequenciaTurma
 async def _ler_frequencias_unlocked(
     page: Page,
     turmas: list[TurmaHistorica],
+    leitura: Leitura,
     ctx: Any = None,
 ) -> list[FrequenciaTurma]:
     resultados: list[FrequenciaTurma] = []
@@ -80,16 +92,21 @@ async def _ler_frequencias_unlocked(
         }
         try:
             if not await _abrir_turma_virtual(page, turma.front_end_id):
-                resultados.append(FrequenciaTurma(**base, erro="Turma virtual não encontrada."))
-                continue
+                raise RuntimeError("Turma virtual não encontrada.")
             freq = await ler_frequencia_da_turma_aberta(page)
-            if freq is None:
+            if freq is None and not await page.locator("#formMenu").count():
+                raise RuntimeError("A página da turma virtual veio sem o menu.")
+            if freq is None:  # not a failure: this turma does not publish it
                 resultados.append(FrequenciaTurma(**base, erro="Menu 'Frequência' indisponível nesta turma."))
                 continue
             resultados.append(freq.model_copy(update=base))
+        except AuthenticationRequiredError:
+            raise
         except Exception as exc:
             logger.warning(f"Falha ao ler frequência de '{turma.disciplina}': {exc}")
-            resultados.append(FrequenciaTurma(**base, erro=str(exc)[:200]))
+            motivo = str(exc)[:160]
+            resultados.append(FrequenciaTurma(**base, erro=motivo))
+            leitura.nao_lido.append(SecaoNaoLida(turma=turma.disciplina, secao="frequencia", motivo=motivo))
     return resultados
 
 
@@ -98,30 +115,21 @@ async def consultar_frequencia_turmas_flow(
     semestre: Optional[str] = None,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[FrequenciaTurma]:
     """Read the live 'Mapa de Frequências' of turmas virtuais (default: most recent semester)."""
+    from sigaa_mcp.flows.turma_virtual import carregar_todas_turmas_unlocked, selecionar_turmas
+
     mgr = session or session_manager
     async with mgr.lock:
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await _goto(page, _TODAS_TURMAS_PATH)
-        todas = parse_todas_turmas_html(await page.content())
-        if not todas:
-            return []
-
-        alvo_sem = (semestre or "").strip()
-        if not alvo_sem and not disciplina_filtro:
-            semestres = [t.semestre for t in todas if t.semestre]
-            alvo_sem = max(semestres) if semestres else ""
-        filtro = normalize_text(disciplina_filtro) if disciplina_filtro else ""
-        selecionadas = [
-            t
-            for t in todas
-            if (not alvo_sem or t.semestre == alvo_sem)
-            and (not filtro or filtro in normalize_text(t.disciplina) or filtro == normalize_text(t.codigo))
-        ]
-        resultados = await _ler_frequencias_unlocked(page, selecionadas, ctx=ctx)
-        await _goto(page, _PORTAL_PATH)
-        return resultados
+        if mgr.authenticated:  # the list of turmas confirms the session by itself, without the portal
+            page = await mgr.ensure_browser_page()
+        else:
+            page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
+        todas = await carregar_todas_turmas_unlocked(page, session=mgr)
+        leitura = leitura or Leitura()
+        turmas = selecionar_turmas(todas, disciplina_filtro, semestre, leitura)
+        return await _ler_frequencias_unlocked(page, turmas, leitura, ctx=ctx)
 
 
 def anexar_frequencia_ao_boletim(notas: list[NotaDisciplina], frequencias: list[FrequenciaTurma]) -> None:

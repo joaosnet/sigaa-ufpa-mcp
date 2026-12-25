@@ -63,12 +63,7 @@ async def obter_resumo_portal_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 3, "Acessando Portal do Discente no SIGAA UFPA...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         html = await page.content()
         perfil, turmas, avisos, atividades = parse_portal_discente(html, base_url=settings.base_url)
         mgr.perfil_atual = perfil
@@ -85,12 +80,7 @@ async def baixar_historico_escolar_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Autenticando e abrindo menu Ensino -> Emitir Histórico...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         portal_html = await page.content()
         perfil, _, _, _ = parse_portal_discente(portal_html, base_url=settings.base_url)
         mgr.perfil_atual = perfil
@@ -124,12 +114,7 @@ async def emitir_atestado_matricula_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Solicitando Atestado de Matrícula no Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
 
         await invoke_portal_menu(
             page, "portalDiscente.atestadoMatricula", expect_navigation=True, ctx=ctx, session=mgr
@@ -212,19 +197,8 @@ async def consultar_notas_frequencia_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 3, "Acessando boletim oficial 'Consultar Minhas Notas'...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         notas = await ler_boletim_unlocked(page, ctx=ctx, session=mgr)
-
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
 
         if semestre and semestre.strip():
             alvo = semestre.strip()

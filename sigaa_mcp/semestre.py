@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Iterable, Optional
+
+from sigaa_mcp.schemas import SecaoNaoLida
 
 TODOS = "todos"
 _SINONIMOS_TODOS = {"todos", "todas", "tudo", "all", "*"}
@@ -46,6 +48,23 @@ class EscolhaSemestre:
         if self.inexistente:
             dados["semestres_disponiveis"] = list(self.disponiveis)
         return dados
+
+
+@dataclass
+class Leitura:
+    """Optional side channel of a flow, which returns only the list: how that list was read."""
+
+    escolha: EscolhaSemestre = EscolhaSemestre()
+    nao_lido: list[SecaoNaoLida] = field(default_factory=list)
+
+    @property
+    def completa(self) -> bool:
+        """Some turma was found and nothing failed, so an empty list really means "nothing there"."""
+        return bool(self.escolha.disponiveis) and not self.escolha.inexistente and not self.nao_lido
+
+    def resumo(self) -> dict:
+        """Fields for the answer. The text drops an empty ``nao_lido``."""
+        return {**self.escolha.resumo(), "nao_lido": [n.model_dump() for n in self.nao_lido]}
 
 
 def escolher_semestre(pedido: Optional[str], disponiveis: Iterable[str]) -> EscolhaSemestre:
