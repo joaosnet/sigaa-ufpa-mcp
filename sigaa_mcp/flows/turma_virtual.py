@@ -39,6 +39,7 @@ from sigaa_mcp.parsers_ava import (
     parse_ava_ultima_noticia_html,
     ava_secao_vazia,
 )
+from sigaa_mcp.rede import abrir_pagina
 from sigaa_mcp.semestre import Leitura, escolher_semestre
 from sigaa_mcp.schemas import (
     SecaoNaoLida,
@@ -98,11 +99,7 @@ async def carregar_todas_turmas_unlocked(
     again once instead of reporting an empty list.
     """
     for tentativa in range(2):
-        await page.goto(
-            f"{settings.base_url}{_TODAS_TURMAS_PATH}",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        await abrir_pagina(page, _TODAS_TURMAS_PATH)
         html = await page.content()
         if not _is_login_screen(page.url, html):
             return parse_todas_turmas_html(html)
@@ -441,9 +438,7 @@ async def baixar_arquivos_turmas_flow(
                     json.dumps([r.model_dump(mode="json") for r in da_turma], ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
-        await page.goto(
-            f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms
-        )
+        await abrir_pagina(page, _PORTAL_PATH)
     return resultados
 
 

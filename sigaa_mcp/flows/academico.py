@@ -19,6 +19,7 @@ from sigaa_mcp.parsers import (
     parse_minhas_notas_html,
     parse_portal_discente,
 )
+from sigaa_mcp.rede import abrir_pagina
 from sigaa_mcp.schemas import (
     AtestadoResumo,
     AtividadePendente,
@@ -125,11 +126,7 @@ async def emitir_atestado_matricula_flow(
 
         if err_el or soup.select_one("table#matriculas") is None:
             logger.info("Tentando fallback Atestado de Matrícula em Período Suplementar...")
-            await page.goto(
-                f"{settings.base_url}/sigaa/verPortalDiscente.do",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
             await invoke_portal_menu(
                 page,
                 "portalDiscente.atestadoMatriculaPeriodoSuplementar",
@@ -162,11 +159,7 @@ async def emitir_atestado_matricula_flow(
         resumo.drive_link = _maybe_upload_to_drive(str(pdf_path), "application/pdf", enviar_drive)
 
         # Return cleanly to Portal do Discente for subsequent operations
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
         await _report(ctx, 4, 4, "Atestado de Matrícula emitido com sucesso.")
         return resumo
 

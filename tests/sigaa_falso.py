@@ -1,8 +1,9 @@
 """An invented SIGAA for offline tests: the real tools and flows read its pages.
 
-``abertas`` lists every page opened, in order. ``falhas`` (pages that time out), ``sem_menu`` (sections
-that the turmas do not have), ``sem_link`` (notices that cannot be opened), ``logado`` and ``expira_em``
-(the page on which the session ends, once) make it misbehave.
+``abertas`` lists every page opened, in order. ``falhas`` (pages that time out), ``recusas`` (how many of the
+next openings of a page are refused), ``sem_menu`` (sections that the turmas do not have), ``sem_link``
+(notices that cannot be opened), ``logado`` and ``expira_em`` (the page on which the session ends, once)
+make it misbehave.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Callable, NamedTuple
 
 import pytest
 from fastmcp import Client
+from playwright.async_api import Error as PlaywrightError
 
 from server import invalidate_response_cache, mcp
 from sigaa_mcp.config import settings
@@ -83,6 +85,7 @@ class SigaaFalso:
         self.itens: dict[str, list[str]] = {"noticias": ["Aviso 1"]}
         self.abertas: list[str] = []
         self.falhas: set[str] = set()
+        self.recusas: dict[str, int] = {}
         self.sem_menu: set[str] = set()
         self.sem_link = False
         self.logado = True
@@ -97,6 +100,10 @@ class SigaaFalso:
         self.abertas.append(tela)
         if tela in self.falhas:
             raise TimeoutError("tempo esgotado")
+        if self.recusas.get(tela):
+            self.recusas[tela] -= 1
+            self.tela, self.url = "erro", "chrome-error://chromewebdata/"
+            raise PlaywrightError("net::ERR_CONNECTION_REFUSED")
         self.tela = tela
 
     def _entrar(self) -> None:
@@ -136,9 +143,11 @@ class SigaaFalso:
         return []
 
     def _na_turma(self) -> bool:
-        return self.tela not in {"portal", "boletim", "turmas", "login"}
+        return self.tela not in {"portal", "boletim", "turmas", "login", "erro"}
 
     async def content(self) -> str:
+        if self.tela == "erro":
+            return "<html></html>"
         if self.tela == "login":
             return "<form><input name='user.login'><input name='user.senha'></form>"
         if self.tela == "portal":
