@@ -144,6 +144,40 @@ def test_backend_unavailable_reports_error(tmp_path):
     p.shutdown()
 
 
+def _failing_backend(stderr_line: str, code: int) -> list[str]:
+    return [sys.executable, "-c", f"import sys; print({stderr_line!r}, file=sys.stderr); sys.exit({code})"]
+
+
+def test_docker_start_error_reaches_the_client(tmp_path, starts):
+    # The tool list comes from the cache, so the first sign of a broken Docker is a tool call.
+    proxy = _proxy(tmp_path, Collector())
+    proxy.handle(INIT)
+    proxy.shutdown()
+    out = Collector()
+    proxy = _proxy(tmp_path, out)
+    proxy.handle(INIT)
+    out.wait_for(lambda m: m.get("id") == 1)
+    proxy.backend_cmd = _failing_backend("docker: Error response from daemon: mkdir /run/desktop/mnt/host/c: file exists", 125)
+    for call_id in (40, 41):
+        proxy.handle({"jsonrpc": "2.0", "id": call_id, "method": "tools/call", "params": {"name": "echo", "arguments": {}}})
+    for call_id in (40, 41):
+        message = out.wait_for(lambda m: m.get("id") == call_id)["error"]["message"]
+        assert "código 125" in message and "mnt/host/c: file exists" in message
+    proxy.shutdown()
+    assert sorted(m["id"] for m in out.msgs if m.get("id") in (40, 41)) == [40, 41]  # one answer each
+
+
+def test_lines_written_after_the_start_never_reach_an_error(tmp_path, starts, monkeypatch):
+    out = Collector()
+    proxy = _proxy(tmp_path, out)
+    proxy.handle(INIT)
+    call = {"name": "echo", "arguments": {"crash": True, "stderr": "NOTA DE FULANO: 9,5"}}
+    proxy.handle({"jsonrpc": "2.0", "id": 42, "method": "tools/call", "params": call})
+    message = out.wait_for(lambda m: m.get("id") == 42)["error"]["message"]
+    assert "código 3" in message and "FULANO" not in message
+    proxy.shutdown()
+
+
 # ---------------------------------------------------------------------------- image recovery
 class FakeDocker:
     """Simulates `docker image inspect` / `pull` / `tag` / `build` for ImageManager."""
@@ -154,9 +188,12 @@ class FakeDocker:
         self.build_ok = build_ok
         self.delay = delay
         self.calls: list[list[str]] = []
+        self.inspected = 0
+        self.error = "boom"
         self._lock = threading.Lock()
 
     def inspect(self, image: str) -> str:
+        self.inspected += 1
         return self.images.get(image, "")
 
     def run(self, args: list[str], timeout: float):
@@ -177,7 +214,7 @@ class FakeDocker:
             ok = self.build_ok
             if ok:
                 self.images[args[3]] = "sha256:built"
-        return subprocess.CompletedProcess(args, 0 if ok else 1, stdout="", stderr="" if ok else "boom")
+        return subprocess.CompletedProcess(args, 0 if ok else 1, stdout="", stderr="" if ok else self.error)
 
 
 def _mgr(tmp_path, fake, pulls=("ghcr/x:latest", "hub/x:latest"), build=True):
@@ -189,8 +226,39 @@ def _mgr(tmp_path, fake, pulls=("ghcr/x:latest", "hub/x:latest"), build=True):
 
 def test_image_present_needs_nothing(tmp_path):
     fake = FakeDocker(present=True)
-    _mgr(tmp_path, fake).wait_ready()
-    assert fake.calls == []
+    assert _mgr(tmp_path, fake).wait_ready() == "sha256:old"
+    assert fake.calls == [] and fake.inspected == 1
+
+
+def test_docker_turned_off_is_not_reported_as_a_missing_image(tmp_path):
+    fake = FakeDocker()
+    fake.error = "error during connect: open //./pipe/dockerDesktopLinuxEngine: file not found"
+    with pytest.raises(ImageUnavailableError, match="Docker não está respondendo"):
+        _mgr(tmp_path, fake).wait_ready()
+
+
+def test_image_replaced_under_the_same_tag_refreshes_the_lists(tmp_path, starts):
+    fake = FakeDocker(present=True)
+    out = Collector()
+    p = LazyProxy(FAKE, image="sigaa:latest", cache_dir=tmp_path / "cache", out=out, images=_mgr(tmp_path, fake))
+    p.handle(INIT)
+    out.wait_for(lambda m: m.get("id") == 1)
+    p._stop_backend("teste")
+    p.manifest = {**p.manifest, "tools/list": {"tools": [{"name": "old_tool", "inputSchema": {"type": "object"}}]}}
+    call = {"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "echo", "arguments": {"text": "ok"}}}
+
+    p.handle({**call, "id": 50})  # same image: the lists stay as they are
+    out.wait_for(lambda m: m.get("id") == 50)
+    assert not [m for m in out.msgs if m.get("method") == "notifications/tools/list_changed"]
+    p._stop_backend("teste")
+
+    fake.images["sigaa:latest"] = "sha256:new"
+    p.handle({**call, "id": 51})
+    out.wait_for(lambda m: m.get("id") == 51)
+    out.wait_for(lambda m: m.get("method") == "notifications/tools/list_changed")
+    p.handle({"jsonrpc": "2.0", "id": 52, "method": "tools/list"})
+    assert out.wait_for(lambda m: m.get("id") == 52)["result"]["tools"][0]["name"] == "echo"
+    p.shutdown()
 
 
 def test_image_pulled_from_second_registry_and_retagged(tmp_path):

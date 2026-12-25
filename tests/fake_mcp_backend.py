@@ -34,6 +34,8 @@ def main() -> None:
             send({"jsonrpc": "2.0", "id": mid, "result": {"prompts": []}})
         elif method == "tools/call":
             args = msg["params"].get("arguments", {})
+            if args.get("stderr"):
+                print(args["stderr"], file=sys.stderr, flush=True)
             if args.get("crash"):
                 sys.exit(3)
             if args.get("ask_client"):
