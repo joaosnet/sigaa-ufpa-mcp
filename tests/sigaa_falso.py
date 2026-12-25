@@ -1,7 +1,7 @@
 """An invented SIGAA for offline tests: the real tools and flows read its pages.
 
 ``abertas`` lists every page opened, in order. ``falhas`` (pages that time out), ``sem_menu`` (sections
-that the turmas do not have) and ``logado`` make it misbehave.
+that the turmas do not have), ``sem_link`` (notices that cannot be opened) and ``logado`` make it misbehave.
 """
 
 from __future__ import annotations
@@ -80,6 +80,7 @@ class SigaaFalso:
         self.abertas: list[str] = []
         self.falhas: set[str] = set()
         self.sem_menu: set[str] = set()
+        self.sem_link = False
         self.logado = True
         self.tela, self.url = "portal", f"{settings.base_url}/sigaa/verPortalDiscente.do"
 
@@ -113,7 +114,7 @@ class SigaaFalso:
         if turma := re.fullmatch(r"a\[onclick\*='(\w+)'\]", seletor):
             existe = self.tela == "turmas" and turma[1] in {t.id for t in self.turmas}
             return _Alvo([lambda: self.abrir("turma")] if existe else [])
-        if "Visualizar" in seletor and self.tela == "noticias":
+        if "Visualizar" in seletor and self.tela == "noticias" and not self.sem_link:
             return _Alvo([lambda: self.abrir("noticia")] * len(self.itens["noticias"]))
         return _Alvo([])
 
@@ -164,7 +165,12 @@ async def sigaa(monkeypatch):
     async def pagina() -> SigaaFalso:
         return falso
 
+    async def continua_aberta() -> None:
+        """The server closes the session when a client leaves; here it outlives each ``chamar``."""
+
     monkeypatch.setattr(session_manager, "ensure_browser_page", pagina)
+    monkeypatch.setattr(session_manager, "close", continua_aberta)
+    monkeypatch.setattr(session_manager, "_username", "")
     monkeypatch.setattr(session_manager, "authenticated", True)
     monkeypatch.setattr(session_manager, "perfil_atual", session_manager.perfil_atual)
     await invalidate_response_cache()

@@ -37,6 +37,7 @@ from sigaa_mcp.flows.turmas import (
     listar_avisos_turmas_flow,
     listar_disciplinas_ofertadas_flow,
 )
+from sigaa_mcp.schemas import SecaoNaoLida
 from sigaa_mcp.semestre import Leitura, escolher_semestre
 from sigaa_mcp.session import AuthenticationRequiredError
 from sigaa_mcp.ui_components import (
@@ -134,6 +135,7 @@ def register_tools(mcp: FastMCP) -> None:
         (25% da CH) e faltas restantes. Sempre que `frequencia_turma` existir, use-a para responder sobre
         faltas atuais. O registro aula a aula está em `consultar_frequencia_turmas`.
         """
+        leitura = Leitura()
         try:
             todas = await consultar_notas_frequencia_flow(ctx=ctx)
             escolha = escolher_semestre(semestre, [n.semestre for n in todas])
@@ -141,20 +143,21 @@ def register_tools(mcp: FastMCP) -> None:
             semestre_freq = escolher_semestre(None, [n.semestre for n in notas]).usado
             if incluir_frequencia_turma and semestre_freq:
                 try:
-                    freqs = await consultar_frequencia_turmas_flow(semestre=semestre_freq, ctx=ctx)
+                    freqs = await consultar_frequencia_turmas_flow(semestre=semestre_freq, ctx=ctx, leitura=leitura)
                     anexar_frequencia_ao_boletim(notas, freqs)
                 except AuthenticationRequiredError:
                     raise
                 except Exception as exc:  # boletim still useful without live attendance
                     logger.warning(f"Frequência das turmas virtuais indisponível: {exc}")
-            payload = {**escolha.resumo(), "total_disciplinas": len(notas)}
+                    leitura.nao_lido.append(SecaoNaoLida(turma="todas", secao="frequencia", motivo=str(exc)[:160]))
+            payload = {**Leitura(escolha, leitura.nao_lido).resumo(), "total_disciplinas": len(notas)}
             if notas:
                 payload["fontes_de_faltas"] = {
                     "faltas": "Boletim 'Minhas Notas' (consolidado; pode estar defasado).",
                     "frequencia_turma": (
                         f"Mapa de Frequências da turma virtual (mais atualizado), anexado ao semestre {semestre_freq}."
-                        if incluir_frequencia_turma and semestre_freq
-                        else "Não consultado."
+                        if any(n.frequencia_turma for n in notas)
+                        else "Não anexado nesta consulta."
                     ),
                 }
                 payload["disciplinas"] = [
@@ -201,18 +204,18 @@ def register_tools(mcp: FastMCP) -> None:
                 leitura=leitura,
             )
             payload = {
-                **leitura.escolha.resumo(),
+                **leitura.resumo(),
                 "incluir_concluidas": incluir_concluidas,
                 "total_atividades": len(atividades),
                 "atividades": [a.model_dump(mode="json") for a in atividades],
             }
-            if not atividades:
+            if not atividades and leitura.completa:
                 payload["observacao"] = (
-                    "Nenhuma tarefa, questionário ou avaliação cadastrada no painel do portal nem nas seções "
+                    "Nenhuma tarefa, questionário ou avaliação pendente no painel do portal nem nas seções "
                     "Tarefas/Questionários/Avaliações das turmas virtuais consultadas. Datas de provas também "
                     "costumam aparecer em notícias e tópicos de aula: use `ler_turma_virtual` para conferir."
                 )
-            return build_dual_tool_result(payload, build_atividades_prefab_app(atividades))
+            return build_dual_tool_result(payload, build_atividades_prefab_app(atividades, leitura.completa))
         except AuthenticationRequiredError as exc:
             return build_login_required_tool_result(str(exc))
 
@@ -277,7 +280,7 @@ def register_tools(mcp: FastMCP) -> None:
                 leitura=leitura,
             )
             payload = {
-                **leitura.escolha.resumo(),
+                **leitura.resumo(),
                 "disciplina_filtro": disciplina_filtro or "TODAS",
                 "total_avisos": len(avisos),
                 "avisos": [a.model_dump(mode="json") for a in avisos],
@@ -326,9 +329,9 @@ def register_tools(mcp: FastMCP) -> None:
             )
             payload = {
                 "disciplina": disciplina or "TODAS",
-                **leitura.escolha.resumo(),
+                **leitura.resumo(),
                 "total_turmas": len(conteudos),
-                "turmas": [c.model_dump(mode="json", exclude_none=True) for c in conteudos],
+                "turmas": [c.model_dump(mode="json", exclude_none=True, exclude={"nao_lido"}) for c in conteudos],
             }
             return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
         except AuthenticationRequiredError as exc:
@@ -417,10 +420,11 @@ def register_tools(mcp: FastMCP) -> None:
             )
             payload = {
                 "fonte": "Mapa de Frequências da turma virtual (SIGAA AVA)",
-                **leitura.escolha.resumo(),
+                **leitura.resumo(),
                 "total_turmas": len(freqs),
                 "turmas_em_risco": [f.disciplina for f in freqs if f.em_risco],
-                "turmas": [f.model_dump(mode="json") for f in freqs],
+                # Without a reading the counters are only defaults: zeros that would pass for real ones.
+                "turmas": [f.model_dump(mode="json", exclude_defaults=bool(f.erro)) for f in freqs],
             }
             return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
         except AuthenticationRequiredError as exc:

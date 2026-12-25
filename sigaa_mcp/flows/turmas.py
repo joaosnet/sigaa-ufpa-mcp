@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from loguru import logger
 from playwright.async_api import Page
 
-from sigaa_mcp.auth import ensure_authenticated_portal, invoke_portal_menu
+from sigaa_mcp.auth import _is_login_screen, ensure_authenticated_portal, invoke_portal_menu
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _maybe_upload_to_drive, _report
 from sigaa_mcp.parsers import (
@@ -35,8 +35,9 @@ from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, 
 async def _click_ava_menu_item(page: Page, keyword: str) -> bool:
     """Follow a left-menu link of SIGAA's AVA ('#formMenu'), also inside collapsed RichFaces accordions.
 
-    False means the menu has no such link. A link that exists but does not load raises, so a failure
-    is never mistaken for a section without items. The AVA pages are complete at 'domcontentloaded'.
+    False means the menu has no such link. A link that does not load, or that lands on the login screen,
+    raises: a failure is never mistaken for a section without items. The AVA pages are complete at
+    'domcontentloaded'.
     """
     js = """(kw) => {
         const root = document.getElementById('formMenu') || document;
@@ -55,6 +56,8 @@ async def _click_ava_menu_item(page: Page, keyword: str) -> bool:
         return False
     async with page.expect_navigation(wait_until="domcontentloaded", timeout=20000):
         await link.evaluate("a => a.click()")
+    if _is_login_screen(page.url, await page.content()):
+        raise RuntimeError("A sessão do SIGAA expirou.")
     return True
 
 
@@ -150,6 +153,7 @@ async def listar_avisos_turmas_flow(
         perfil, _, avisos_portal, _ = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
+        leitura = leitura or Leitura()
         turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre, leitura)
         conteudos = []
         for idx, turma in enumerate(turmas):
@@ -159,6 +163,7 @@ async def listar_avisos_turmas_flow(
                     page, turma, ["noticias"], limite_noticias=max(1, limite_por_turma), ler_texto_noticias=ler_texto
                 )
             )
+        leitura.nao_lido.extend(n for c in conteudos for n in c.nao_lido)
 
         await page.goto(
             f"{settings.base_url}/sigaa/verPortalDiscente.do",
@@ -201,6 +206,7 @@ async def listar_atividades_pendentes_flow(
         perfil, _, _, atividades_portal = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
+        leitura = leitura or Leitura()
         turmas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina_filtro, semestre, leitura)
         conteudos = []
         for idx, turma in enumerate(turmas):
@@ -209,6 +215,7 @@ async def listar_atividades_pendentes_flow(
                 f"Inspecionando tarefas, questionários e avaliações em {turma.disciplina}...",
             )
             conteudos.append(await ler_turma_unlocked(page, turma, ["tarefas", "questionarios", "avaliacoes"]))
+        leitura.nao_lido.extend(n for c in conteudos for n in c.nao_lido)
 
         await page.goto(
             f"{settings.base_url}/sigaa/verPortalDiscente.do",

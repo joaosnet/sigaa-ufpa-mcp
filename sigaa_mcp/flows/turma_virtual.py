@@ -14,7 +14,7 @@ import re
 import unicodedata
 from email.message import Message
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 from urllib.parse import unquote
 
 from loguru import logger
@@ -129,7 +129,7 @@ async def _ir_para_secao(page: Page, turma: TurmaHistorica, secao: str) -> bool:
             logger.debug(f"Reabrindo a turma para ler '{secao}': {exc}")
         if tentativa == 0 and not await _abrir_turma_virtual(page, turma.front_end_id):
             raise RuntimeError("A turma virtual não reabriu.")
-    return False
+    raise RuntimeError("A página da turma virtual veio sem o menu.")
 
 
 async def _ler_noticias_unlocked(
@@ -137,6 +137,7 @@ async def _ler_noticias_unlocked(
     turma: TurmaHistorica,
     limite: int,
     ler_texto: bool,
+    falhou: Callable[[str, str], None],
 ) -> list[AvisoTurma]:
     noticias = parse_ava_noticias_html(await page.content(), disciplina=turma.disciplina, semestre=turma.semestre)
     noticias = noticias[: max(0, limite)]
@@ -147,21 +148,27 @@ async def _ler_noticias_unlocked(
     for idx, noticia in enumerate(noticias):
         try:
             if idx > 0 and not await _ir_para_secao(page, turma, "noticias"):
-                break
+                raise RuntimeError("a lista de notícias não reabriu")
             links = page.locator("table.listing a:has(img[title='Visualizar'])")
             if idx >= await links.count():
-                break
+                raise RuntimeError("a lista não tem o link 'Visualizar' deste aviso")
             async with page.expect_navigation(wait_until="domcontentloaded", timeout=settings.browser_timeout_ms):
                 await links.nth(idx).click()
-            titulo, data, texto = parse_ava_noticia_view_html(await page.content())
+            html = await page.content()
+            if _is_login_screen(page.url, html):
+                raise RuntimeError("a sessão do SIGAA expirou")
+            titulo, data, texto = parse_ava_noticia_view_html(html)
             noticia.conteudo = texto or noticia.conteudo
             if data:
                 noticia.data = data
             if titulo:
                 noticia.titulo = titulo
+        except AuthenticationRequiredError:
+            raise
         except Exception as exc:
-            logger.debug(f"Não foi possível abrir a notícia '{noticia.titulo}': {exc}")
-            noticia.conteudo = ""
+            logger.warning(f"Não foi possível abrir a notícia '{noticia.titulo}': {exc}")
+            noticia.conteudo = ""  # the list page puts the title here, which would pass for the text
+            falhou("noticias", f"Texto de '{noticia.titulo}': {str(exc)[:160]}")
     return noticias
 
 
@@ -213,7 +220,9 @@ async def ler_turma_unlocked(
             if ava_secao_vazia(html):
                 conteudo.secoes_vazias.append(secao)
             if secao == "noticias":
-                conteudo.noticias = await _ler_noticias_unlocked(page, turma, limite_noticias, ler_texto_noticias)
+                conteudo.noticias = await _ler_noticias_unlocked(
+                    page, turma, limite_noticias, ler_texto_noticias, falhou
+                )
             elif secao == "arquivos":
                 conteudo.arquivos = parse_ava_arquivos_html(html)
             elif secao == "referencias":
@@ -250,10 +259,19 @@ async def ler_turmas_virtuais_flow(
     async with mgr.lock:
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
         selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre)
-        if leitura is not None:
-            # The list is still open: read it again, without a new visit, only to record the semester used.
-            selecionar_turmas(parse_todas_turmas_html(await page.content()), disciplina, semestre, leitura)
-        selecionadas = selecionadas[: max(1, limite_turmas)]
+        leitura = leitura or Leitura()
+        # The list is still open: read it again, without a new visit, only to record the semester used.
+        selecionar_turmas(parse_todas_turmas_html(await page.content()), disciplina, semestre, leitura)
+        limite = max(1, limite_turmas)
+        if len(selecionadas) > limite:
+            leitura.nao_lido.append(
+                SecaoNaoLida(
+                    turma=f"{len(selecionadas) - limite} turmas",
+                    secao="todas",
+                    motivo=f"Limite de {limite} turmas por consulta: filtre por `disciplina` ou `semestre`.",
+                )
+            )
+        selecionadas = selecionadas[:limite]
         resultados: list[ConteudoTurmaVirtual] = []
         for idx, turma in enumerate(selecionadas):
             await _report(ctx, idx + 1, len(selecionadas) + 1, f"Lendo turma virtual {turma.disciplina} ({turma.semestre})...")
@@ -262,6 +280,7 @@ async def ler_turmas_virtuais_flow(
                     page, turma, wanted, limite_noticias=limite_noticias, ler_texto_noticias=ler_texto_noticias
                 )
             )
+        leitura.nao_lido.extend(n for c in resultados for n in c.nao_lido)
         await page.goto(f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms)
         return resultados
 

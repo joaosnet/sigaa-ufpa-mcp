@@ -22,11 +22,12 @@ from sigaa_mcp.schemas import (
     DisciplinaOfertada,
     FrequenciaTurma,
     NotaDisciplina,
+    SecaoNaoLida,
     SemestreDisciplinaComparada,
     TurmaHistorica,
 )
 from sigaa_mcp.semestre import Leitura
-from sigaa_mcp.session import SigaaSessionManager, session_manager
+from sigaa_mcp.session import AuthenticationRequiredError, SigaaSessionManager, session_manager
 
 _TODAS_TURMAS_PATH = "/sigaa/portais/discente/turmas.jsf"
 _PORTAL_PATH = "/sigaa/verPortalDiscente.do"
@@ -67,6 +68,7 @@ async def ler_frequencia_da_turma_aberta(page: Page) -> Optional[FrequenciaTurma
 async def _ler_frequencias_unlocked(
     page: Page,
     turmas: list[TurmaHistorica],
+    leitura: Leitura,
     ctx: Any = None,
 ) -> list[FrequenciaTurma]:
     resultados: list[FrequenciaTurma] = []
@@ -80,16 +82,19 @@ async def _ler_frequencias_unlocked(
         }
         try:
             if not await _abrir_turma_virtual(page, turma.front_end_id):
-                resultados.append(FrequenciaTurma(**base, erro="Turma virtual não encontrada."))
-                continue
+                raise RuntimeError("Turma virtual não encontrada.")
             freq = await ler_frequencia_da_turma_aberta(page)
-            if freq is None:
+            if freq is None:  # not a failure: this turma does not publish it
                 resultados.append(FrequenciaTurma(**base, erro="Menu 'Frequência' indisponível nesta turma."))
                 continue
             resultados.append(freq.model_copy(update=base))
+        except AuthenticationRequiredError:
+            raise
         except Exception as exc:
             logger.warning(f"Falha ao ler frequência de '{turma.disciplina}': {exc}")
-            resultados.append(FrequenciaTurma(**base, erro=str(exc)[:200]))
+            motivo = str(exc)[:160]
+            resultados.append(FrequenciaTurma(**base, erro=motivo))
+            leitura.nao_lido.append(SecaoNaoLida(turma=turma.disciplina, secao="frequencia", motivo=motivo))
     return resultados
 
 
@@ -107,8 +112,9 @@ async def consultar_frequencia_turmas_flow(
     async with mgr.lock:
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
         todas = await carregar_todas_turmas_unlocked(page, session=mgr)
+        leitura = leitura or Leitura()
         turmas = selecionar_turmas(todas, disciplina_filtro, semestre, leitura)
-        resultados = await _ler_frequencias_unlocked(page, turmas, ctx=ctx)
+        resultados = await _ler_frequencias_unlocked(page, turmas, leitura, ctx=ctx)
         await _goto(page, _PORTAL_PATH)
         return resultados
 
