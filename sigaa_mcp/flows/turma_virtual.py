@@ -281,7 +281,6 @@ async def ler_turmas_virtuais_flow(
                 )
             )
         leitura.nao_lido.extend(n for c in resultados for n in c.nao_lido)
-        await page.goto(f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms)
         return resultados
 
 

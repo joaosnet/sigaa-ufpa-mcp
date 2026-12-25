@@ -8,7 +8,7 @@ from typing import Any, Optional
 from loguru import logger
 from playwright.async_api import Page
 
-from sigaa_mcp.auth import ensure_authenticated_portal, invoke_portal_menu
+from sigaa_mcp.auth import _is_login_screen, ensure_authenticated_portal, invoke_portal_menu
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _report, consultar_notas_frequencia_flow
 from sigaa_mcp.flows.turmas import _click_ava_menu_item
@@ -45,13 +45,23 @@ async def _goto(page: Page, path: str) -> None:
 
 # ---------------------------------------------------------------------------- frequência da turma virtual
 async def _abrir_turma_virtual(page: Page, front_end_id: str) -> bool:
-    """Enter a turma virtual from 'Todas as Turmas Virtuais' using its JSF frontEndIdTurma."""
-    await _goto(page, _TODAS_TURMAS_PATH)
+    """Enter a turma virtual from 'Todas as Turmas Virtuais' using its JSF frontEndIdTurma.
+
+    A list that is still open is used as it is. The address does not tell it from a turma, because a JSF
+    postback keeps it; '#formMenu', the menu of the turma, does.
+    """
+    from sigaa_mcp.flows.turma_virtual import carregar_todas_turmas_unlocked
+
     link = page.locator(f"a[onclick*='{front_end_id}']").first
-    if await link.count() == 0:
-        return False
+    lista_aberta = _TODAS_TURMAS_PATH in page.url and not await page.locator("#formMenu").count()
+    if not (lista_aberta and await link.count()):
+        await carregar_todas_turmas_unlocked(page)  # logs in again when the session has expired
+        if not await link.count():
+            return False
     async with page.expect_navigation(wait_until="domcontentloaded", timeout=settings.browser_timeout_ms):
         await link.click()
+    if _is_login_screen(page.url, await page.content()):
+        raise RuntimeError("A sessão do SIGAA expirou.")
     return True
 
 
@@ -84,6 +94,8 @@ async def _ler_frequencias_unlocked(
             if not await _abrir_turma_virtual(page, turma.front_end_id):
                 raise RuntimeError("Turma virtual não encontrada.")
             freq = await ler_frequencia_da_turma_aberta(page)
+            if freq is None and not await page.locator("#formMenu").count():
+                raise RuntimeError("A página da turma virtual veio sem o menu.")
             if freq is None:  # not a failure: this turma does not publish it
                 resultados.append(FrequenciaTurma(**base, erro="Menu 'Frequência' indisponível nesta turma."))
                 continue
@@ -110,13 +122,14 @@ async def consultar_frequencia_turmas_flow(
 
     mgr = session or session_manager
     async with mgr.lock:
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
+        if mgr.authenticated:  # the list of turmas confirms the session by itself, without the portal
+            page = await mgr.ensure_browser_page()
+        else:
+            page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
         todas = await carregar_todas_turmas_unlocked(page, session=mgr)
         leitura = leitura or Leitura()
         turmas = selecionar_turmas(todas, disciplina_filtro, semestre, leitura)
-        resultados = await _ler_frequencias_unlocked(page, turmas, leitura, ctx=ctx)
-        await _goto(page, _PORTAL_PATH)
-        return resultados
+        return await _ler_frequencias_unlocked(page, turmas, leitura, ctx=ctx)
 
 
 def anexar_frequencia_ao_boletim(notas: list[NotaDisciplina], frequencias: list[FrequenciaTurma]) -> None:

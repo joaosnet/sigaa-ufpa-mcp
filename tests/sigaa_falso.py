@@ -1,7 +1,8 @@
 """An invented SIGAA for offline tests: the real tools and flows read its pages.
 
 ``abertas`` lists every page opened, in order. ``falhas`` (pages that time out), ``sem_menu`` (sections
-that the turmas do not have), ``sem_link`` (notices that cannot be opened) and ``logado`` make it misbehave.
+that the turmas do not have), ``sem_link`` (notices that cannot be opened), ``logado`` and ``expira_em``
+(the page on which the session ends, once) make it misbehave.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from contextlib import asynccontextmanager
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 import pytest
 from fastmcp import Client
@@ -42,9 +43,9 @@ class Turma(NamedTuple):
 
 
 class _Alvo:
-    """A locator or an element handle: what each of its links opens."""
+    """A locator or an element handle. ``links()`` gives what each link opens, looked up at each use."""
 
-    def __init__(self, links: list) -> None:
+    def __init__(self, links: Callable[[], list]) -> None:
         self.links = links
 
     @property
@@ -52,19 +53,22 @@ class _Alvo:
         return self.nth(0)
 
     def nth(self, indice: int) -> "_Alvo":
-        return _Alvo(self.links[indice : indice + 1])
+        return _Alvo(lambda: self.links()[indice : indice + 1])
 
     def as_element(self) -> "_Alvo | None":
-        return self if self.links else None
+        return self if self.links() else None
 
     async def count(self) -> int:
-        return len(self.links)
+        return len(self.links())
 
     async def click(self) -> None:
-        self.links[0]()
+        self.links()[0]()
 
     async def evaluate(self, _js: str) -> None:
-        self.links[0]()
+        self.links()[0]()
+
+    async def fill(self, _texto: str) -> None:
+        """The login form accepts any credentials."""
 
 
 class SigaaFalso:
@@ -82,15 +86,22 @@ class SigaaFalso:
         self.sem_menu: set[str] = set()
         self.sem_link = False
         self.logado = True
+        self.expira_em = ""
         self.tela, self.url = "portal", f"{settings.base_url}/sigaa/verPortalDiscente.do"
 
     def abrir(self, tela: str) -> None:
+        if tela == self.expira_em:
+            self.logado, self.expira_em = False, ""
         if not self.logado:
             tela, self.url = "login", f"{settings.base_url}/sigaa/verTelaLogin.do"
         self.abertas.append(tela)
         if tela in self.falhas:
             raise TimeoutError("tempo esgotado")
         self.tela = tela
+
+    def _entrar(self) -> None:
+        self.logado, self.url = True, f"{settings.base_url}/sigaa/verPortalDiscente.do"
+        self.abrir("portal")
 
     async def goto(self, url: str, **_) -> None:
         self.url = url
@@ -106,17 +117,23 @@ class SigaaFalso:
     async def evaluate_handle(self, _js: str, palavra: str) -> _Alvo:
         tela = _MENU.get(palavra)
         existe = self._na_turma() and tela and tela not in self.sem_menu
-        return _Alvo([lambda: self.abrir(tela)] if existe else [])
+        return _Alvo(lambda: [lambda: self.abrir(tela)] if existe else [])
 
     def locator(self, seletor: str) -> _Alvo:
+        return _Alvo(lambda: self._links(seletor))
+
+    def _links(self, seletor: str) -> list:
         if seletor == "#formMenu":
-            return _Alvo([None] if self._na_turma() else [])
+            return [None] if self._na_turma() else []
         if turma := re.fullmatch(r"a\[onclick\*='(\w+)'\]", seletor):
-            existe = self.tela == "turmas" and turma[1] in {t.id for t in self.turmas}
-            return _Alvo([lambda: self.abrir("turma")] if existe else [])
+            # Inside a turma too: only the menu tells it from the list.
+            existe = self.tela in {"turmas", "turma"} and turma[1] in {t.id for t in self.turmas}
+            return [lambda: self.abrir("turma")] if existe else []
+        if self.tela == "login":
+            return [self._entrar]
         if "Visualizar" in seletor and self.tela == "noticias" and not self.sem_link:
-            return _Alvo([lambda: self.abrir("noticia")] * len(self.itens["noticias"]))
-        return _Alvo([])
+            return [lambda: self.abrir("noticia")] * len(self.itens["noticias"])
+        return []
 
     def _na_turma(self) -> bool:
         return self.tela not in {"portal", "boletim", "turmas", "login"}

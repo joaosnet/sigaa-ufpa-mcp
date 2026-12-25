@@ -314,9 +314,12 @@ async def select_vinculo(
 async def ensure_authenticated_portal(
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    fresh: bool = False,
 ) -> Page:
     """Guarantee the Playwright page is authenticated and positioned on Portal do Discente.
 
+    ``fresh=True`` loads the portal again even when it is already open: for callers that read the portal itself
+    or need the session confirmed. When it has to log in, the portal that follows is not loaded twice.
     Assumes caller ALREADY holds ``session.lock``.
     Raises ``AuthenticationRequiredError`` when logged out and no credentials/cookies exist.
     """
@@ -334,7 +337,7 @@ async def ensure_authenticated_portal(
     page = await mgr.ensure_browser_page()
 
     # 1. Fast check if already on Portal do Discente
-    if page.url.startswith(settings.base_url):
+    if not fresh and page.url.startswith(settings.base_url):
         cur_html = await page.content()
         if _is_portal_discente_ready(cur_html):
             perfil, _, _, _ = parse_portal_discente(cur_html, base_url=settings.base_url)
@@ -360,6 +363,8 @@ async def ensure_authenticated_portal(
                 mgr.authenticated = True
                 return page
         except Exception as exc:
+            if mgr.authenticated and not mgr.has_credentials:
+                raise  # a page that did not load is not a missing login
             logger.debug(f"Revalidação direta de cookies falhou, prosseguindo para login completo: {exc}")
 
     # 3. Session expired or unauthenticated -> auto-login if RAM or .env credentials exist

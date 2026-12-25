@@ -70,12 +70,7 @@ async def exportar_horarios_csv_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 3, "Lendo turmas e horários matriculados no Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         portal_html = await page.content()
         perfil, turmas, _, _ = parse_portal_discente(portal_html, base_url=settings.base_url)
         mgr.perfil_atual = perfil
@@ -144,12 +139,7 @@ async def listar_avisos_turmas_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Coletando últimas atualizações do Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         perfil, _, avisos_portal, _ = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
@@ -165,11 +155,6 @@ async def listar_avisos_turmas_flow(
             )
         leitura.nao_lido.extend(n for c in conteudos for n in c.nao_lido)
 
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
         avisos = consolidar_avisos(avisos_portal, conteudos, disciplina_filtro or "")
         await _report(ctx, 4, 4, f"{len(avisos)} avisos/notícias consolidados.")
         return avisos
@@ -197,12 +182,7 @@ async def listar_atividades_pendentes_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Verificando painel 'Minhas Atividades' no Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         perfil, _, _, atividades_portal = parse_portal_discente(await page.content(), base_url=settings.base_url)
         mgr.perfil_atual = perfil
 
@@ -217,11 +197,6 @@ async def listar_atividades_pendentes_flow(
             conteudos.append(await ler_turma_unlocked(page, turma, ["tarefas", "questionarios", "avaliacoes"]))
         leitura.nao_lido.extend(n for c in conteudos for n in c.nao_lido)
 
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
         todas = consolidar_atividades(atividades_portal, conteudos)
         if not incluir_concluidas:
             todas = [a for a in todas if not a.concluida]

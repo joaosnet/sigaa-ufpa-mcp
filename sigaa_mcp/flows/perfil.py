@@ -114,12 +114,7 @@ async def trocar_imagem_perfil_flow(
     try:
         async with mgr.lock:
             await _report(ctx, 1, 4, "Autenticando e lendo dados de confirmação cadastral em RAM...")
-            page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-            await page.goto(
-                f"{settings.base_url}/sigaa/verPortalDiscente.do",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
 
             # Read CPF and Birth Date strictly in RAM from Meus Dados Pessoais
             dados_pessoais: dict[str, str] = {}
