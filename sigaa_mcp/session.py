@@ -22,6 +22,10 @@ class AuthenticationRequiredError(RuntimeError):
     """Raised when an operation requires SIGAA login and no active session or .env credentials exist."""
 
 
+# Closing answers in milliseconds, but a call to a Playwright driver that is gone never returns.
+CLOSE_STEP_TIMEOUT_S = 3.0
+
+
 class _ActivityLock:
     """asyncio.Lock wrapper that tracks browser activity to drive the idle shutdown timer.
 
@@ -333,7 +337,7 @@ class SigaaSessionManager:
         ):
             if obj is not None:
                 try:
-                    await getattr(obj, method)()
+                    await asyncio.wait_for(getattr(obj, method)(), CLOSE_STEP_TIMEOUT_S)
                 except Exception:
                     pass
         self._page = None
@@ -343,8 +347,10 @@ class SigaaSessionManager:
         self._ram_storage_state = None
 
     async def close(self) -> None:
-        self._cancel_idle_timer()
+        # Lock first: cancelling the watchdog in the middle of its shutdown leaves half-closed objects
+        # behind, and the container would never exit. The proxy and Chromium share the same 300s limit.
         async with self._lock._lock:
+            self._cancel_idle_timer()
             await self._close_browser_unlocked()
             self.authenticated = False
 
