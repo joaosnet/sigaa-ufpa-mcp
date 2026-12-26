@@ -23,7 +23,8 @@ LEITURAS = [
     ("listar_atividades_pendentes", "tarefas"),
     ("ler_turma_virtual", "arquivos"),
 ]
-SEM_TELA = {"consultar_frequencia_turmas", "ler_turma_virtual"}
+PARTICIPANTES = ("listar_participantes_turmas", "participantes")
+SEM_TELA = {"consultar_frequencia_turmas", "ler_turma_virtual", "listar_participantes_turmas"}
 
 
 async def chamar_com_tela(ferramenta: str, **argumentos) -> ToolResult:
@@ -31,7 +32,7 @@ async def chamar_com_tela(ferramenta: str, **argumentos) -> ToolResult:
         return await cliente.call_tool(ferramenta, argumentos)
 
 
-@pytest.mark.parametrize(("ferramenta", "secao"), LEITURAS)
+@pytest.mark.parametrize(("ferramenta", "secao"), [*LEITURAS, PARTICIPANTES])
 async def test_falha_aparece_e_so_a_resposta_completa_fica_guardada(sigaa, ferramenta, secao):
     sigaa.falhas = {secao}
     incompleta = await chamar(ferramenta)

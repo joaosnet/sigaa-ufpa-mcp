@@ -1,5 +1,5 @@
 """Read the content of SIGAA Turmas Virtuais (AVA): tópicos de aula, notícias, arquivos, referências,
-avaliações, tarefas and questionários.
+avaliações, tarefas, questionários and participantes.
 
 Turmas are always resolved through 'Todas as Turmas Virtuais' (``/sigaa/portais/discente/turmas.jsf``)
 instead of the Portal do Discente card, which shows "Nenhuma turma neste semestre" outside the
@@ -34,6 +34,7 @@ from sigaa_mcp.parsers import (
 from sigaa_mcp.parsers_ava import (
     parse_ava_arquivos_html,
     parse_ava_noticia_view_html,
+    parse_ava_participantes_html,
     parse_ava_referencias_html,
     parse_ava_topicos_html,
     parse_ava_ultima_noticia_html,
@@ -48,13 +49,15 @@ from sigaa_mcp.schemas import (
     AtividadePendente,
     AvisoTurma,
     ConteudoTurmaVirtual,
+    ParticipanteTurma,
     TurmaHistorica,
 )
 from sigaa_mcp.session import SigaaSessionManager, session_manager
 
 _PORTAL_PATH = "/sigaa/verPortalDiscente.do"
 
-SECOES_TURMA = ("topicos", "noticias", "arquivos", "referencias", "avaliacoes", "tarefas", "questionarios")
+_SECOES_PADRAO = ("topicos", "noticias", "arquivos", "referencias", "avaliacoes", "tarefas", "questionarios")
+SECOES_TURMA = (*_SECOES_PADRAO, "participantes")  # participantes: only when asked, it is one more page
 _MENU = {
     "noticias": ("notícias", "noticias"),
     "arquivos": ("arquivos",),
@@ -62,8 +65,14 @@ _MENU = {
     "avaliacoes": ("avaliações", "avaliacoes"),
     "tarefas": ("tarefas",),
     "questionarios": ("questionários", "questionarios"),
+    "participantes": ("participantes",),
 }
 _TIPO_ATIVIDADE = {"avaliacoes": "Avaliação", "tarefas": "Tarefa", "questionarios": "Questionário"}
+_PAPEIS = {
+    "discente": ("discente", "alun", "colega"),
+    "docente": ("docente", "profess"),
+    "monitor": ("monitor", "tutor"),
+}
 
 
 def selecionar_turmas(
@@ -172,7 +181,7 @@ async def _ler_noticias_unlocked(
 async def ler_turma_unlocked(
     page: Page,
     turma: TurmaHistorica,
-    secoes: Iterable[str] = SECOES_TURMA,
+    secoes: Iterable[str] = _SECOES_PADRAO,
     limite_noticias: int = 5,
     ler_texto_noticias: bool = True,
 ) -> ConteudoTurmaVirtual:
@@ -224,6 +233,10 @@ async def ler_turma_unlocked(
                 conteudo.arquivos = parse_ava_arquivos_html(html)
             elif secao == "referencias":
                 conteudo.referencias = parse_ava_referencias_html(html)
+            elif secao == "participantes":
+                conteudo.participantes = parse_ava_participantes_html(html)
+                if not conteudo.participantes:  # every turma has a teacher
+                    raise RuntimeError("a página de participantes veio sem nenhum nome")
             else:
                 itens = parse_ava_atividades_html(html, disciplina=turma.disciplina, tipo=_TIPO_ATIVIDADE[secao])
                 for it in itens:
@@ -252,13 +265,11 @@ async def ler_turmas_virtuais_flow(
 ) -> list[ConteudoTurmaVirtual]:
     """Read tópicos, notícias, arquivos, referências, avaliações, tarefas and questionários of turmas virtuais."""
     mgr = session or session_manager
-    wanted = [s for s in (secoes or SECOES_TURMA) if s in SECOES_TURMA] or list(SECOES_TURMA)
+    wanted = [s for s in (secoes or _SECOES_PADRAO) if s in SECOES_TURMA] or list(_SECOES_PADRAO)
     async with mgr.lock:
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre)
         leitura = leitura or Leitura()
-        # The list is still open: read it again, without a new visit, only to record the semester used.
-        selecionar_turmas(parse_todas_turmas_html(await page.content()), disciplina, semestre, leitura)
+        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre, leitura)
         limite = max(1, limite_turmas)
         if len(selecionadas) > limite:
             leitura.nao_lido.append(
@@ -472,3 +483,113 @@ def consolidar_atividades(
     for c in conteudos:
         todas.extend(c.tarefas + c.questionarios + c.avaliacoes)
     return _dedup(todas, lambda a: (normalize_text(a.disciplina), normalize_text(a.tipo), normalize_text(a.titulo)))
+
+
+def normalizar_papel(papel: Optional[str]) -> str:
+    """'alunos' → 'discente', 'professores' → 'docente', 'tutor' → 'monitor'; blank or 'todos' → '' (everyone)."""
+    texto = normalize_text(papel or "").lower()
+    if not texto or texto.startswith("tod"):
+        return ""
+    for nome, inicios in _PAPEIS.items():
+        if texto.startswith(inicios):
+            return nome
+    raise ValueError(f"`papel` desconhecido: '{papel}'. Use 'discente', 'docente', 'monitor' ou 'todos'.")
+
+
+def consolidar_participantes(
+    por_turma: list[dict[str, Any]],
+    papel: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Deduplicate participants across turmas while keeping every shared discipline/semester."""
+    papel_norm = normalizar_papel(papel)
+    idx: dict[tuple[str, str], dict[str, Any]] = {}
+    for t in por_turma:
+        tag_turma = f"{t.get('semestre', '')} - {t.get('codigo', '')} - {t.get('disciplina', '')}".strip(" -")
+        for p in t.get("participantes", []):
+            p_dict = p.model_dump(mode="json") if isinstance(p, ParticipanteTurma) else dict(p)
+            p_papel = (p_dict.get("papel") or "discente").lower()
+            if papel_norm and p_papel != papel_norm:
+                continue
+            key = (p_papel, normalize_text(p_dict.get("nome", "")))
+            if not key[1]:
+                continue
+            entry = idx.get(key)
+            if entry is None:
+                entry = {
+                    "nome": p_dict.get("nome", ""),
+                    "papel": p_papel,
+                    "curso": p_dict.get("curso", ""),
+                    "departamento": p_dict.get("departamento", ""),
+                    "matricula": p_dict.get("matricula", ""),
+                    "email": p_dict.get("email", ""),
+                    "turmas": [],
+                }
+                idx[key] = entry
+            else:
+                for fld in ("curso", "departamento", "matricula", "email"):
+                    if not entry[fld] and p_dict.get(fld):
+                        entry[fld] = p_dict[fld]
+            if tag_turma and tag_turma not in entry["turmas"]:
+                entry["turmas"].append(tag_turma)
+
+    out = sorted(idx.values(), key=lambda x: (-len(x["turmas"]), normalize_text(x["nome"])))
+    for item in out:
+        item["total_turmas_em_comum"] = len(item["turmas"])
+    return out
+
+
+async def listar_participantes_turmas_flow(
+    disciplina: Optional[str] = None,
+    semestre: Optional[str] = None,
+    papel: Optional[str] = None,
+    incluir_por_turma: bool = False,
+    ctx: Any = None,
+    session: Optional[SigaaSessionManager] = None,
+) -> dict[str, Any]:
+    """Read 'Participantes' (docentes and discentes) across selected turmas virtuais."""
+    papel = normalizar_papel(papel)  # a wrong value fails before any page is opened
+    mgr = session or session_manager
+    leitura = Leitura()
+    por_turma: list[dict[str, Any]] = []
+    async with mgr.lock:
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
+        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre, leitura)
+        for idx, turma in enumerate(selecionadas):
+            await _report(
+                ctx,
+                idx + 1,
+                len(selecionadas) + 1,
+                f"Lendo participantes de {turma.disciplina} ({turma.semestre})...",
+            )
+            conteudo = await ler_turma_unlocked(page, turma, ["participantes"])
+            # Without the menu entry there is only ``erros``: every turma has people, so that is not "empty" either.
+            leitura.nao_lido.extend(
+                conteudo.nao_lido
+                or [SecaoNaoLida(turma=turma.disciplina, secao="participantes", motivo=e) for e in conteudo.erros]
+            )
+            if not conteudo.participantes:
+                continue
+            por_turma.append(
+                {
+                    "semestre": turma.semestre,
+                    "codigo": turma.codigo,
+                    "disciplina": turma.disciplina,
+                    "turma": turma.turma,
+                    "total_participantes": len(conteudo.participantes),
+                    "participantes": [p.model_dump(mode="json") for p in conteudo.participantes],
+                }
+            )
+
+    unicos = consolidar_participantes(por_turma, papel=papel)
+    payload: dict[str, Any] = {
+        "disciplina": disciplina or "TODAS",
+        **leitura.resumo(),
+        "papel_filtro": papel or "todos",
+        "total_turmas_consultadas": len(selecionadas),
+        "total_turmas_lidas": len(por_turma),
+        "total_participantes_unicos": len(unicos),
+        "participantes_unicos": unicos,
+    }
+    if incluir_por_turma:
+        payload["por_turma"] = por_turma
+    return payload

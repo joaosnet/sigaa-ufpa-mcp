@@ -30,7 +30,11 @@ from sigaa_mcp.flows.frequencia import (
     consultar_frequencia_turmas_flow,
 )
 from sigaa_mcp.flows.perfil import trocar_imagem_perfil_flow
-from sigaa_mcp.flows.turma_virtual import baixar_arquivos_turmas_flow, ler_turmas_virtuais_flow
+from sigaa_mcp.flows.turma_virtual import (
+    baixar_arquivos_turmas_flow,
+    ler_turmas_virtuais_flow,
+    listar_participantes_turmas_flow,
+)
 from sigaa_mcp.flows.turmas import (
     exportar_horarios_csv_flow,
     listar_atividades_pendentes_flow,
@@ -56,7 +60,7 @@ from sigaa_mcp.ui_components import (
 
 
 def register_tools(mcp: FastMCP) -> None:
-    """Register all 13 model-facing SIGAA UFPA tools on the FastMCP server."""
+    """Register the model-facing SIGAA UFPA tools on the FastMCP server."""
 
     @mcp.tool(
         app=True,
@@ -315,7 +319,8 @@ def register_tools(mcp: FastMCP) -> None:
         `disciplina`: nome ou código (ex.: 'Sinais e Sistemas', 'EC01020'); sem ela, lê todas as turmas do semestre.
         `semestre`: AAAA.P (ex.: '2026.4') ou 'todos'; sem ele, usa o semestre mais recente das turmas encontradas.
         `secoes`: subconjunto de ["topicos", "noticias", "arquivos", "referencias", "avaliacoes", "tarefas",
-        "questionarios"] (padrão: todas). Também traz a 'Última Notícia' exibida na página da turma.
+        "questionarios", "participantes"] (padrão: todas, menos participantes). Também traz a 'Última Notícia'
+        exibida na página da turma.
         """
         try:
             conteudos = await ler_turmas_virtuais_flow(
@@ -333,6 +338,44 @@ def register_tools(mcp: FastMCP) -> None:
                 "total_turmas": len(conteudos),
                 "turmas": [c.model_dump(mode="json", exclude_none=True, exclude={"nao_lido"}) for c in conteudos],
             }
+            return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
+        except AuthenticationRequiredError as exc:
+            return build_login_required_tool_result(str(exc))
+
+    @mcp.tool(
+        output_schema=None,
+        tags={"turmas", "ava", "participantes"},
+        annotations=ToolAnnotations(
+            title="Listar Participantes das Turmas Virtuais",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=True,
+        ),
+        timeout=600.0,
+    )
+    async def listar_participantes_turmas(
+        disciplina: Optional[str] = None,
+        semestre: Optional[str] = None,
+        papel: Optional[str] = None,
+        incluir_por_turma: bool = False,
+        ctx: Context = CurrentContext(),
+    ) -> ToolResult:
+        """Lista os participantes das turmas virtuais (colegas, docentes e monitores), sem repetir quem está em várias.
+
+        `disciplina`: nome ou código (ex.: 'Sinais e Sistemas', 'EC01020'); sem ela, lê todas as turmas do semestre.
+        `semestre`: AAAA.P (ex.: '2026.4') ou 'todos', que varre o histórico; sem ele, usa o mais recente.
+        `papel`: 'discente', 'docente' ou 'monitor'; sem ele, traz todos.
+        `incluir_por_turma`: traz também a lista de cada turma.
+        """
+        try:
+            payload = await listar_participantes_turmas_flow(
+                disciplina=disciplina,
+                semestre=semestre,
+                papel=papel,
+                incluir_por_turma=incluir_por_turma,
+                ctx=ctx,
+            )
             return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
         except AuthenticationRequiredError as exc:
             return build_login_required_tool_result(str(exc))

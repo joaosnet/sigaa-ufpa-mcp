@@ -9,7 +9,7 @@ from typing import Optional
 from bs4 import BeautifulSoup, Tag
 
 from sigaa_mcp.parsers import clean_ws, normalize_text
-from sigaa_mcp.schemas import ArquivoTurma, AvisoTurma, MaterialTopico, ReferenciaTurma, TopicoAula
+from sigaa_mcp.schemas import ArquivoTurma, AvisoTurma, MaterialTopico, ParticipanteTurma, ReferenciaTurma, TopicoAula
 
 _PERIODO_RE = re.compile(r"\((\d{2}/\d{2}/\d{4}\s*-\s*\d{2}/\d{2}/\d{4})\)")
 _DATA_HORA_RE = re.compile(r"(\d{2}/\d{2}/\d{4}(?:\s+\d{2}:\d{2})?)")
@@ -186,4 +186,78 @@ def parse_ava_referencias_html(html: str) -> list[ReferenciaTurma]:
                 topico=cells[3] if len(cells) > 3 else "",
             )
         )
+    return out
+
+
+def _detectar_papel_tabela(tbl: Tag) -> str:
+    """Infer participant role from the heading/fieldset preceding a 'table.participantes'."""
+    prev = tbl.find_previous(["legend", "fieldset", "h1", "h2", "h3", "h4", "caption"])
+    cab = normalize_text(_text(prev)) if prev is not None else ""
+    if "PROFESSOR" in cab or "DOCENTE" in cab:
+        return "docente"
+    if "MONITOR" in cab or "TUTOR" in cab:
+        return "monitor"
+    if "ALUNO" in cab or "DISCENTE" in cab:
+        return "discente"
+    return ""
+
+
+def parse_ava_participantes_html(html: str) -> list[ParticipanteTurma]:
+    """Parse 'Participantes' listing (docentes and discentes, including 2-per-row student tables)."""
+    root = _root(html)
+    out: list[ParticipanteTurma] = []
+    seen: set[tuple[str, str, str]] = set()
+    for tbl in root.select("table.participantes"):
+        papel_tbl = _detectar_papel_tabela(tbl)
+        for td in tbl.find_all("td"):
+            strong = td.find("strong")
+            if strong is None:
+                continue
+            nome = clean_ws(" ".join(strong.stripped_strings))
+            if not nome:
+                continue
+            campos: dict[str, str] = {}
+            for em in td.find_all("em"):
+                val = _text(em)
+                # Label is the non-empty text node immediately before <em>
+                label_raw = ""
+                sib = em.previous_sibling
+                while sib is not None:
+                    if isinstance(sib, str):
+                        if sib.strip():
+                            label_raw = sib.strip()
+                            break
+                    elif isinstance(sib, Tag):
+                        if sib.name == "br":
+                            break
+                        txt_s = _text(sib)
+                        if txt_s:
+                            label_raw = txt_s
+                            break
+                    sib = sib.previous_sibling
+                label = normalize_text(label_raw).rstrip(":").strip()
+                if label:
+                    campos[label] = val
+
+            papel = papel_tbl
+            if not papel:
+                papel = "docente" if ("DEPARTAMENTO" in campos or "FORMACAO" in campos) else "discente"
+            matricula = campos.get("MATRICULA", "")
+            key = (papel, normalize_text(nome), matricula)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(
+                ParticipanteTurma(
+                    nome=nome,
+                    papel=papel,
+                    curso=campos.get("CURSO", ""),
+                    departamento=campos.get("DEPARTAMENTO", ""),
+                    formacao=campos.get("FORMACAO", ""),
+                    matricula=matricula,
+                    usuario=campos.get("USUARIO", ""),
+                    email=campos.get("E-MAIL", "") or campos.get("EMAIL", ""),
+                    turma=campos.get("TURMA", "") or campos.get("TURMA(S)", ""),
+                )
+            )
     return out

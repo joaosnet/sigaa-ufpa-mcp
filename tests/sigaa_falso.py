@@ -2,8 +2,8 @@
 
 ``abertas`` lists every page opened, in order. ``falhas`` (pages that time out), ``recusas`` (how many of the
 next openings of a page are refused), ``sem_menu`` (sections that the turmas do not have), ``sem_link``
-(notices that cannot be opened), ``logado`` and ``expira_em`` (the page on which the session ends, once)
-make it misbehave.
+(notices that cannot be opened), ``sem_pessoas`` (an empty list of participants), ``logado`` and ``expira_em``
+(the page on which the session ends, once) make it misbehave.
 """
 
 from __future__ import annotations
@@ -34,7 +34,13 @@ _MENU = {
     "tarefas": "tarefas",
     "questionários": "questionarios",
     "frequência": "frequencia",
+    "participantes": "participantes",
 }
+
+
+def _pessoa(nome: str, **campos: str) -> str:
+    linhas = "".join(f"{rotulo}: <em>{valor}</em><br/>" for rotulo, valor in campos.items())
+    return f"<td><strong>{nome}</strong><br/>{linhas}</td>"
 
 
 class Turma(NamedTuple):
@@ -83,6 +89,9 @@ class SigaaFalso:
             Turma("2030.1", "AB00001", "EXEMPLO A", "A1"),
         ]
         self.itens: dict[str, list[str]] = {"noticias": ["Aviso 1"]}
+        self.alunos = {"A2": ["ALUNO UM", "ALUNO DOIS"], "B2": ["ALUNO DOIS"], "A1": ["ALUNO TRES"]}
+        self.sem_pessoas = False
+        self.turma_aberta = ""
         self.abertas: list[str] = []
         self.falhas: set[str] = set()
         self.recusas: dict[str, int] = {}
@@ -136,12 +145,16 @@ class SigaaFalso:
         if turma := re.fullmatch(r"a\[onclick\*='(\w+)'\]", seletor):
             # Inside a turma too: only the menu tells it from the list.
             existe = self.tela in {"turmas", "turma"} and turma[1] in {t.id for t in self.turmas}
-            return [lambda: self.abrir("turma")] if existe else []
+            return [lambda: self._abrir_turma(turma[1])] if existe else []
         if self.tela == "login":
             return [self._entrar]
         if "Visualizar" in seletor and self.tela == "noticias" and not self.sem_link:
             return [lambda: self.abrir("noticia")] * len(self.itens["noticias"])
         return []
+
+    def _abrir_turma(self, id_turma: str) -> None:
+        self.turma_aberta = id_turma
+        self.abrir("turma")
 
     def _na_turma(self) -> bool:
         return self.tela not in {"portal", "boletim", "turmas", "login", "erro"}
@@ -175,6 +188,13 @@ class SigaaFalso:
                 "<table class='listing'><tr><th>Data</th></tr><tr><td>02/09/2030</td><td>2 Falta(s)</td></tr></table>"
                 "Frequência: 10 Número de aulas ministradas: 12 "
                 "Número de aulas definidas pela CH do componente: 60"
+            )
+        elif self.tela == "participantes" and not self.sem_pessoas:
+            docente = _pessoa("DOCENTE DE EXEMPLO", Departamento="DEPARTAMENTO DE EXEMPLO")
+            alunos = "".join(_pessoa(n, Curso="CURSO DE EXEMPLO") for n in self.alunos.get(self.turma_aberta, []))
+            corpo = "".join(
+                f"<fieldset><legend>{titulo}</legend></fieldset><table class='participantes'><tr>{pessoas}</tr></table>"
+                for titulo, pessoas in (("Professores (1)", docente), ("Alunos", alunos))
             )
         elif itens := self.itens.get(self.tela):
             linhas = "".join(f"<tr><td>{i}</td><td>10/09/2030</td></tr>" for i in itens)

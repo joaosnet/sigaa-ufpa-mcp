@@ -6,6 +6,7 @@ from sigaa_mcp.flows.turma_virtual import (
     _salvar_arquivo,
     consolidar_atividades,
     consolidar_avisos,
+    consolidar_participantes,
     nome_arquivo_seguro,
     nome_do_content_disposition,
     selecionar_turmas,
@@ -14,6 +15,7 @@ from sigaa_mcp.parsers_ava import (
     ava_secao_vazia,
     parse_ava_arquivos_html,
     parse_ava_noticia_view_html,
+    parse_ava_participantes_html,
     parse_ava_referencias_html,
     parse_ava_topicos_html,
     parse_ava_ultima_noticia_html,
@@ -190,3 +192,69 @@ def test_salvar_arquivo_nao_sobrescreve(tmp_path):
     assert (s1, s2, s3) == ("baixado", "existente", "baixado")
     assert p1 == p2 and p3.name == "a (2).pdf"
     assert p1.read_bytes() == b"um" and p3.read_bytes() == b"dois"
+
+
+PARTICIPANTES_HTML = """
+<div id="conteudo">
+  <fieldset><legend>Professores (1)</legend></fieldset>
+  <table class="participantes">
+    <tr class="odd">
+      <td><img src="/sigaa/img/no_picture.png"/></td>
+      <td valign="top">
+        <strong><a href="http://docente.ufpa.br/prof">DOCENTE DE EXEMPLO</a></strong><br/>
+        Departamento: <em>DEPARTAMENTO DE EXEMPLO - ITEC</em><br/>
+        Formação: <em>DOUTORADO</em><br/>
+        Usuário: <em>docente.exemplo</em><br/>
+        E-Mail: <em>docente@example.com</em><br/>
+        Turma(s): <em>01A</em><br/>
+      </td>
+    </tr>
+  </table>
+  <fieldset><legend>Alunos (2)</legend></fieldset>
+  <table class="participantes">
+    <tr class="even">
+      <td><img src="/sigaa/img/no_picture.png"/></td>
+      <td valign="top">
+        <strong>ALUNO DE EXEMPLO <a href="#"><img alt="(Perfil)"/></a></strong><br/>
+        Curso: <em>CURSO DE EXEMPLO/ITEC</em><br/>
+        Matrícula: <em>203000000001</em><br/>
+        Usuário: <em>203000000001</em><br/>
+        E-mail: <em>aluno@example.com</em><br/>
+        Turma: <em>01A</em>
+      </td>
+      <td><img src="/sigaa/img/no_picture.png"/></td>
+      <td valign="top">
+        <strong>PESSOA INVENTADA <a href="#"><img alt="(Perfil)"/></a></strong><br/>
+        Curso: <em>OUTRO CURSO/ITEC</em><br/>
+        Matrícula: <em>203000000002</em><br/>
+        Usuário: <em>pessoa.inventada</em><br/>
+        E-mail: <em>pessoa@example.com</em><br/>
+        Turma: <em>01A</em>
+      </td>
+    </tr>
+  </table>
+</div>
+"""
+
+
+def test_parse_e_consolidacao_participantes():
+    part = parse_ava_participantes_html(PARTICIPANTES_HTML)
+    assert len(part) == 3
+    assert part[0].papel == "docente" and part[0].nome == "DOCENTE DE EXEMPLO"
+    assert part[0].departamento == "DEPARTAMENTO DE EXEMPLO - ITEC" and part[0].email == "docente@example.com"
+    assert [(p.nome, p.papel, p.matricula) for p in part[1:]] == [
+        ("ALUNO DE EXEMPLO", "discente", "203000000001"),
+        ("PESSOA INVENTADA", "discente", "203000000002"),
+    ]
+    consolidados = consolidar_participantes(
+        [
+            {"semestre": "2030.2", "codigo": "EC00001", "disciplina": "DISCIPLINA DE EXEMPLO", "participantes": part},
+            {"semestre": "2030.4", "codigo": "EC00002", "disciplina": "OUTRA DISCIPLINA", "participantes": [part[2]]},
+        ],
+        papel="discente",
+    )
+    assert len(consolidados) == 2
+    assert consolidados[0]["nome"] == "PESSOA INVENTADA"
+    assert consolidados[0]["total_turmas_em_comum"] == 2
+    assert consolidados[1]["nome"] == "ALUNO DE EXEMPLO"
+    assert consolidados[1]["total_turmas_em_comum"] == 1

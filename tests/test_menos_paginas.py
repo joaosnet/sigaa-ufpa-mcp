@@ -31,6 +31,7 @@ def com_senha(monkeypatch):
             "ler_turma_virtual",
             "turmas turma noticias noticia arquivos referencias avaliacoes tarefas questionarios",
         ),
+        ("listar_participantes_turmas", "turmas turma participantes"),
     ],
 )
 async def test_paginas_abertas_por_ferramenta(sigaa, ferramenta, paginas):
@@ -47,6 +48,7 @@ async def test_paginas_abertas_por_ferramenta(sigaa, ferramenta, paginas):
         ("listar_avisos_turmas", 1),
         ("listar_atividades_pendentes", 1),
         ("ler_turma_virtual", 1),
+        ("listar_participantes_turmas", 1),
     ],
 )
 async def test_portal_abre_no_maximo_uma_vez_depois_de_outra_leitura(sigaa, ferramenta, vezes):

@@ -241,6 +241,20 @@ class ReferenciaTurma(BaseModel):
     topico: str = ""
 
 
+class ParticipanteTurma(BaseModel):
+    """Participante (docente, discente ou monitor) listado em 'Participantes' da turma virtual."""
+
+    nome: str
+    papel: str = "discente"
+    curso: str = ""
+    departamento: str = ""
+    formacao: str = ""
+    matricula: str = ""
+    usuario: str = ""
+    email: str = ""
+    turma: str = ""
+
+
 class ConteudoTurmaVirtual(BaseModel):
     """Conteúdo consolidado de uma turma virtual (AVA) do SIGAA."""
 
@@ -256,6 +270,7 @@ class ConteudoTurmaVirtual(BaseModel):
     avaliacoes: list[AtividadePendente] = Field(default_factory=list)
     tarefas: list[AtividadePendente] = Field(default_factory=list)
     questionarios: list[AtividadePendente] = Field(default_factory=list)
+    participantes: list[ParticipanteTurma] = Field(default_factory=list)
     secoes_lidas: list[str] = Field(default_factory=list)
     erros: list[str] = Field(default_factory=list)
 

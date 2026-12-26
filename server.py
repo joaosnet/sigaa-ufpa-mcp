@@ -90,6 +90,7 @@ CACHED_READ_TOOLS = [
     "consultar_notas_frequencia",
     "consultar_frequencia_turmas",
     "ler_turma_virtual",
+    "listar_participantes_turmas",
     "listar_avisos_turmas",
     "listar_atividades_pendentes",
     "listar_disciplinas_ofertadas",
