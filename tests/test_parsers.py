@@ -79,7 +79,7 @@ def test_parse_portal_discente_and_minhas_notas() -> None:
     </div>
     <div id="perfil-docente">
       <table>
-        <tr><td>Matrícula:</td><td>202006840099</td></tr>
+        <tr><td>Matrícula:</td><td>203000000001</td></tr>
         <tr><td>Curso:</td><td>ENGENHARIA DA COMPUTACAO/ITEC - BELÉM</td></tr>
         <tr><td>Status:</td><td>FORMANDO</td></tr>
         <tr><td><acronym>CRG</acronym></td><td>8.45</td><td><acronym>MC</acronym></td><td>8.72</td></tr>
@@ -96,7 +96,7 @@ def test_parse_portal_discente_and_minhas_notas() -> None:
     """
     perfil, turmas, avisos, _ = parse_portal_discente(portal_html)
     assert perfil.nome == "JOÃO ESTUDANTE TESTE"
-    assert perfil.matricula == "202006840099"
+    assert perfil.matricula == "203000000001"
     assert perfil.indices["CRG"] == "8.45"
     assert len(turmas) == 1
     assert turmas[0].codigo == "EC01020"
@@ -121,7 +121,7 @@ def test_parse_portal_discente_and_minhas_notas() -> None:
 
 def test_parse_atestado_ofertadas_vinculos_and_dados_pessoais() -> None:
     atestado_html = """
-    <div>Período Letivo: 2026.4 Matrícula: 202006840099 Nome: JOÃO TESTE Curso: ENGENHARIA Cód.</div>
+    <div>Período Letivo: 2026.4 Matrícula: 203000000001 Nome: JOÃO TESTE Curso: ENGENHARIA Cód.</div>
     <table id="matriculas">
       <tr><th>Cód.</th><th>Componentes Curriculares/Docentes</th><th>Turma</th><th>Status</th><th>Horário</th></tr>
       <tr><td>EC01020</td><td><span>SINAIS E SISTEMAS</span><br/><span>PROF. EXEMPLO</span></td><td>01</td><td>MATRICULADO</td><td>24M56</td></tr>
@@ -151,7 +151,7 @@ def test_parse_atestado_ofertadas_vinculos_and_dados_pessoais() -> None:
 
     vinculos_html = """
     <table class="listagem">
-      <tr><td><a href="#">Selecionar</a></td><td>202006840099</td><td>GRADUAÇÃO</td><td>ATIVO</td><td>ENGENHARIA DA COMPUTAÇÃO</td></tr>
+      <tr><td><a href="#">Selecionar</a></td><td>203000000001</td><td>GRADUAÇÃO</td><td>ATIVO</td><td>ENGENHARIA DA COMPUTAÇÃO</td></tr>
       <tr><td><a href="#">Selecionar</a></td><td>201800011122</td><td>TÉCNICO</td><td>CONCLUÍDO</td><td>INFORMÁTICA</td></tr>
     </table>
     """
