@@ -48,7 +48,7 @@ async def test_login_and_logout_post_with_csrf(monkeypatch: pytest.MonkeyPatch) 
             autenticado=True,
             usuario=username,
             nome_discente="DISCENTE TESTE",
-            matricula_ativa="202006840099",
+            matricula_ativa="203000000001",
             curso_ativo="ENGENHARIA DA COMPUTAÇÃO",
             semestre_atual="2026.4",
             mensagem="Login simulado com sucesso.",

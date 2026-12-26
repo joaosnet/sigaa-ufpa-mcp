@@ -21,7 +21,7 @@ from fastmcp.server.middleware.caching import CallToolSettings, ResponseCachingM
 from fastmcp.server.middleware.error_handling import ErrorHandlingMiddleware
 from fastmcp.server.middleware.response_limiting import ResponseLimitingMiddleware
 from fastmcp.server.middleware.timing import TimingMiddleware
-from fastmcp.tools.base import Tool
+from fastmcp.tools.base import Tool, ToolResult
 from key_value.aio.stores.memory import MemoryStore
 from loguru import logger
 
@@ -32,6 +32,7 @@ from sigaa_mcp.prompts import register_prompts
 from sigaa_mcp.resources import register_resources
 from sigaa_mcp.session import session_manager
 from sigaa_mcp.tools import register_tools
+from sigaa_mcp.tools_novidades import register_tools_novidades
 from sigaa_mcp.web_login import register_web_routes
 
 # Guarantee 100% stderr logging before any MCP transport or middleware initializes
@@ -87,6 +88,9 @@ async def server_lifespan(_server: FastMCP) -> AsyncIterator[dict[str, object]]:
 
 CACHED_READ_TOOLS = [
     "consultar_notas_frequencia",
+    "consultar_frequencia_turmas",
+    "ler_turma_virtual",
+    "listar_participantes_turmas",
     "listar_avisos_turmas",
     "listar_atividades_pendentes",
     "listar_disciplinas_ofertadas",
@@ -108,24 +112,53 @@ class AppOnlyVisibilityMiddleware(Middleware):
         return [t for t in tools if is_model_visible(t)]
 
 
+class TextOnlyWithoutUiMiddleware(Middleware):
+    """Send the Prefab screen tree only to clients that declare UI_EXTENSION_ID, or when a screen was requested."""
+
+    async def on_call_tool(self, context: MiddlewareContext, call_next: CallNext) -> ToolResult:
+        result = await call_next(context)
+        if not isinstance(result, ToolResult) or "$prefab" not in (result.structured_content or {}):
+            return result
+        if context.message.name.startswith("abrir_"):
+            return result
+        ctx = context.fastmcp_context
+        if ctx is not None and ctx.client_supports_extension(UI_EXTENSION_ID):
+            return result
+        return ToolResult(content=result.content, meta=result.meta, is_error=result.is_error)
+
+
+class CompleteOnlyCachingMiddleware(ResponseCachingMiddleware):
+    """Never keep an answer that a new call may improve: a section was not read, or the login is missing."""
+
+    async def on_call_tool(self, context: MiddlewareContext, call_next: CallNext) -> ToolResult:
+        async def read(context: MiddlewareContext) -> ToolResult | list[ToolResult]:
+            result = await call_next(context)
+            text = "".join(getattr(block, "text", "") for block in getattr(result, "content", None) or [])
+            # JSON escapes the quotes inside a value, so only a real field matches.
+            incomplete = '"nao_lido":' in text or '"autenticado":false' in text
+            return [result] if incomplete else result  # the cache stores nothing but a bare ToolResult
+
+        result = await super().on_call_tool(context, read)
+        return result[0] if isinstance(result, list) else result
+
+
 def create_mcp_server() -> FastMCP:
     """Construct and wire the complete FastMCP 4.1 server instance."""
     server = FastMCP(
         name="SIGAA UFPA Automator",
         version="2.0.0",
         instructions=(
-            "Servidor MCP determinístico (zero tokens de IA externa) para o SIGAA da Universidade Federal do Pará (UFPA). "
-            "Suporta Login Visual seguro (`abrir_login_sigaa` ou portal local `/login`) sem expor senha ao chat/LLM, "
-            "4 aplicativos interativos (`abrir_login_sigaa`, `abrir_painel_academico`, `abrir_explorador_turmas`, "
-            "`abrir_estudio_perfil`), emissão de documentos oficiais em PDF (Histórico e Atestado), boletim de notas/faltas, "
-            "grade horária em CSV com detecção de choque de horários e atualização opcional de perfil."
+            "SIGAA da UFPA. Para saber o que há de novo, comece por `consultar_novidades` (notas, faltas, avisos, "
+            "arquivos e prazos). Diploma: `consultar_diploma`. Sem login: `abrir_login_sigaa`, e nunca peça a senha no "
+            "chat. Campo ausente na resposta = vazio no SIGAA."
         ),
         lifespan=server_lifespan,
         middleware=[
+            TextOnlyWithoutUiMiddleware(),  # before the cache, which keeps both parts
             ErrorHandlingMiddleware(logger=_stdlib_logger, include_traceback=False),
             TimingMiddleware(logger=_stdlib_logger),
             AppOnlyVisibilityMiddleware(),
-            ResponseCachingMiddleware(
+            CompleteOnlyCachingMiddleware(
                 cache_storage=cache_store,
                 call_tool_settings=CallToolSettings(
                     enabled=True,
@@ -145,6 +178,7 @@ def create_mcp_server() -> FastMCP:
 
     # Register tools, prompts, resources, and local HTTP visual login fallback
     register_tools(server)
+    register_tools_novidades(server)
     register_prompts(server)
     register_resources(server)
     register_web_routes(server)

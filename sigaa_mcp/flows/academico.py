@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from bs4 import BeautifulSoup
 from loguru import logger
+from playwright.async_api import Page
 
 from sigaa_mcp.auth import ensure_authenticated_portal, invoke_portal_menu
 from sigaa_mcp.config import settings
@@ -18,6 +19,7 @@ from sigaa_mcp.parsers import (
     parse_minhas_notas_html,
     parse_portal_discente,
 )
+from sigaa_mcp.rede import abrir_pagina
 from sigaa_mcp.schemas import (
     AtestadoResumo,
     AtividadePendente,
@@ -62,12 +64,7 @@ async def obter_resumo_portal_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 3, "Acessando Portal do Discente no SIGAA UFPA...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         html = await page.content()
         perfil, turmas, avisos, atividades = parse_portal_discente(html, base_url=settings.base_url)
         mgr.perfil_atual = perfil
@@ -84,12 +81,7 @@ async def baixar_historico_escolar_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Autenticando e abrindo menu Ensino -> Emitir Histórico...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
         portal_html = await page.content()
         perfil, _, _, _ = parse_portal_discente(portal_html, base_url=settings.base_url)
         mgr.perfil_atual = perfil
@@ -123,12 +115,7 @@ async def emitir_atestado_matricula_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 4, "Solicitando Atestado de Matrícula no Portal do Discente...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
 
         await invoke_portal_menu(
             page, "portalDiscente.atestadoMatricula", expect_navigation=True, ctx=ctx, session=mgr
@@ -139,11 +126,7 @@ async def emitir_atestado_matricula_flow(
 
         if err_el or soup.select_one("table#matriculas") is None:
             logger.info("Tentando fallback Atestado de Matrícula em Período Suplementar...")
-            await page.goto(
-                f"{settings.base_url}/sigaa/verPortalDiscente.do",
-                wait_until="domcontentloaded",
-                timeout=settings.browser_timeout_ms,
-            )
+            await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
             await invoke_portal_menu(
                 page,
                 "portalDiscente.atestadoMatriculaPeriodoSuplementar",
@@ -176,13 +159,26 @@ async def emitir_atestado_matricula_flow(
         resumo.drive_link = _maybe_upload_to_drive(str(pdf_path), "application/pdf", enviar_drive)
 
         # Return cleanly to Portal do Discente for subsequent operations
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        await abrir_pagina(page, "/sigaa/verPortalDiscente.do")
         await _report(ctx, 4, 4, "Atestado de Matrícula emitido com sucesso.")
         return resumo
+
+
+async def ler_boletim_unlocked(
+    page: Page,
+    ctx: Any = None,
+    session: Optional[SigaaSessionManager] = None,
+) -> list[NotaDisciplina]:
+    """Read every row of 'Consultar Minhas Notas' from the open Portal. Caller holds ``session.lock``."""
+    await invoke_portal_menu(
+        page,
+        "relatorioNotasAluno.gerarRelatorio",
+        expect_navigation=True,
+        ctx=ctx,
+        session=session,
+        wait_network_idle=False,
+    )
+    return parse_minhas_notas_html(await page.content())
 
 
 async def consultar_notas_frequencia_flow(
@@ -194,23 +190,8 @@ async def consultar_notas_frequencia_flow(
     mgr = session or session_manager
     async with mgr.lock:
         await _report(ctx, 1, 3, "Acessando boletim oficial 'Consultar Minhas Notas'...")
-        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
-        await invoke_portal_menu(
-            page, "relatorioNotasAluno.gerarRelatorio", expect_navigation=True, ctx=ctx, session=mgr
-        )
-        html = await page.content()
-        notas = parse_minhas_notas_html(html)
-
-        await page.goto(
-            f"{settings.base_url}/sigaa/verPortalDiscente.do",
-            wait_until="domcontentloaded",
-            timeout=settings.browser_timeout_ms,
-        )
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr, fresh=True)
+        notas = await ler_boletim_unlocked(page, ctx=ctx, session=mgr)
 
         if semestre and semestre.strip():
             alvo = semestre.strip()

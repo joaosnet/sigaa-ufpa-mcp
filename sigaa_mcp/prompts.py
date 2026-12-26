@@ -32,9 +32,9 @@ def register_prompts(mcp: FastMCP) -> None:
     def briefing_semana_academica() -> str:
         return (
             "Gere um briefing executivo da minha semana acadêmica na UFPA:\n"
-            "1. Chame `listar_atividades_pendentes` para levantar tarefas, questionários e avaliações abertas.\n"
-            "2. Chame `listar_avisos_turmas` para verificar comunicados recentes dos professores.\n"
-            "3. Chame `consultar_notas_frequencia` para conferir conceitos parciais e número de faltas nas turmas matriculadas.\n"
+            "1. Chame `consultar_novidades`: numa leitura só, traz o que mudou nos últimos 7 dias (notas, faltas, avisos e arquivos) e as pendências em aberto.\n"
+            "2. Chame `consultar_notas_frequencia` para o total de faltas de cada disciplina, que a primeira só mostra quando muda.\n"
+            "3. Se alguma resposta trouxer `nao_lido`, diga o que o SIGAA não entregou.\n"
             "4. Organize a resposta por prioridade de prazo, destacando qualquer disciplina com atenção em frequência."
         )
 

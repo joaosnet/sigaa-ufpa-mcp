@@ -38,6 +38,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -46,6 +47,8 @@ MANIFEST_VERSION = 1
 _INTERNAL_PREFIX = "__sigaa_proxy__"
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DEFAULT_BUILD_CONTEXT = Path(__file__).resolve().parents[1]
+STARTUP_LINES = 6  # last stderr lines kept to explain a container that never started
+_DOCKER_OFF = ("error during connect", "failed to connect to the docker api", "cannot connect to the docker daemon")
 
 
 def log(msg: str) -> None:
@@ -115,8 +118,12 @@ class ImageManager:
         self._mutex = threading.Lock()
         self.status = ""
 
+    def current_id(self) -> str:
+        """ID of the local image; empty when it is missing or no image was configured."""
+        return self._inspect(self.image) if self.image else ""
+
     def present(self) -> bool:
-        return not self.image or bool(self._inspect(self.image))
+        return not self.image or bool(self.current_id())
 
     # -- cross-process lock with heartbeat ------------------------------------------------
     def _acquire_lock(self) -> bool:
@@ -191,6 +198,8 @@ class ImageManager:
                     log(f"imagem reconstruída em {time.monotonic() - started:.0f}s.")
                     return
                 errors.append(f"docker build: {(res.stderr or res.stdout).strip()[-300:]}")
+            if any(mark in err.lower() for err in errors for mark in _DOCKER_OFF):
+                raise ImageUnavailableError("o Docker não está respondendo (o Docker Desktop está aberto?): " + errors[0])
             raise ImageUnavailableError(
                 f"Imagem Docker '{self.image}' não encontrada (provavelmente removida por uma limpeza do Docker) "
                 "e não foi possível recuperá-la: " + (" | ".join(errors) or "nenhuma origem configurada")
@@ -222,10 +231,14 @@ class ImageManager:
             self._thread = threading.Thread(target=self._run_recovery, daemon=True)
             self._thread.start()
 
-    def wait_ready(self, progress: Optional[Callable[[str], None]] = None, timeout: float = 3600.0) -> None:
-        """Block until the image exists, recovering it if needed. Raises ImageUnavailableError."""
-        if self.present():
-            return
+    def wait_ready(self, progress: Optional[Callable[[str], None]] = None, timeout: float = 3600.0) -> str:
+        """Block until the image exists, recovering it if needed, and return its ID.
+
+        Raises ImageUnavailableError.
+        """
+        found = self.current_id()
+        if found or not self.image:
+            return found
         self.start_background()
         deadline = time.monotonic() + timeout
         while not self._done.wait(5.0):
@@ -236,8 +249,10 @@ class ImageManager:
         if self._error:
             err, self._error = self._error, None
             raise ImageUnavailableError(err)
-        if not self.present():
+        found = self.current_id()
+        if not found:
             raise ImageUnavailableError(f"Imagem Docker '{self.image}' continua ausente após a recuperação.")
+        return found
 
 
 class Backend:
@@ -248,6 +263,9 @@ class Backend:
         self._on_message = on_message
         self._on_exit = on_exit
         self.proc: Optional[subprocess.Popen] = None
+        self.ready = False
+        self._startup_lines: deque[str] = deque(maxlen=STARTUP_LINES)
+        self._stderr_thread: Optional[threading.Thread] = None
         self._write_lock = threading.Lock()
 
     def start(self) -> None:
@@ -255,10 +273,41 @@ class Backend:
             self.cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=sys.stderr,
+            stderr=subprocess.PIPE,
             creationflags=_CREATE_NO_WINDOW,
         )
+        self._stderr_thread = threading.Thread(target=self._stderr_loop, args=(self.proc,), daemon=True)
+        self._stderr_thread.start()
         threading.Thread(target=self._read_loop, args=(self.proc,), daemon=True).start()
+
+    def _stderr_loop(self, proc: subprocess.Popen) -> None:
+        """Pass the container log on, keeping only the lines written before it became ready.
+
+        Later lines may carry personal data from SIGAA, so they never reach an error message.
+        """
+        assert proc.stderr is not None
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", "replace").rstrip()
+            if line and not self.ready:
+                self._startup_lines.append(line)
+            try:
+                sys.stderr.write(line + "\n")
+                sys.stderr.flush()
+            except (OSError, ValueError):
+                pass  # client closed the log: keep reading so the container never blocks
+
+    def startup_failure(self) -> str:
+        """Why the container never became ready: exit code plus what Docker wrote."""
+        code = None
+        if self.proc is not None:
+            try:
+                code = self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        if self._stderr_thread is not None:
+            self._stderr_thread.join(timeout=2)
+        detail = " | ".join(self._startup_lines)[-600:] or "sem mensagem de erro"
+        return f"o container não iniciou (código {code}): {detail}"
 
     def _read_loop(self, proc: subprocess.Popen) -> None:
         assert proc.stdout is not None
@@ -338,7 +387,7 @@ class LazyProxy:
         self._manifest_exact = False
         self._image_id: Optional[str] = None
 
-        self._inflight: set = set()
+        self._inflight: dict[str, Optional[Backend]] = {}  # request -> backend that got it (None: still starting)
         self._last_activity = time.monotonic()
         self._internal_waiters: dict[str, tuple[threading.Event, list, Backend]] = {}
         self._internal_seq = 0
@@ -445,7 +494,7 @@ class LazyProxy:
             return
         if "method" not in msg and msg_id is not None:
             with self._state_lock:
-                self._inflight.discard(json.dumps(msg_id))
+                self._inflight.pop(json.dumps(msg_id), None)
                 self._last_activity = time.monotonic()
         self._emit(msg)
 
@@ -458,12 +507,18 @@ class LazyProxy:
         with self._state_lock:
             if self.backend is None or self.backend.proc is not proc:
                 return
-            orphaned = list(self._inflight)
-            self._inflight.clear()
+            # Requests still waiting for the start are answered by `_forward`, with the real reason.
+            orphaned = [raw_id for raw_id, sent_to in self._inflight.items() if sent_to is self.backend]
+            for raw_id in orphaned:
+                del self._inflight[raw_id]
             self.backend = None
             self.backend_ready = False
         for raw_id in orphaned:
-            self._error(json.loads(raw_id), -32603, "Servidor SIGAA (container) encerrou durante a requisição.")
+            self._error(
+                json.loads(raw_id),
+                -32603,
+                f"Servidor SIGAA (container) encerrou durante a requisição (código {proc.returncode}).",
+            )
         if not self._stopping.is_set():
             log(f"container encerrado (código {proc.returncode}).")
 
@@ -474,11 +529,15 @@ class LazyProxy:
         event = threading.Event()
         box: list = []
         self._internal_waiters[req_id] = (event, box, backend)
-        backend.send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+        try:
+            backend.send({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+        except OSError:  # it died before reading the request
+            self._internal_waiters.pop(req_id, None)
+            raise RuntimeError(backend.startup_failure()) from None
         if not event.wait(self.start_timeout) or not box:
             self._internal_waiters.pop(req_id, None)
             if not backend.alive:
-                raise RuntimeError(f"o container encerrou antes de responder a {method} (veja o log de stderr)")
+                raise RuntimeError(backend.startup_failure())
             raise TimeoutError(f"backend não respondeu a {method}")
         return box[0]
 
@@ -496,10 +555,10 @@ class LazyProxy:
             if stale is not None:
                 log("reiniciando o container com os parâmetros de initialize do cliente.")
                 stale.stop()
-            had_image = self.images.present()
-            self.images.wait_ready(progress)
-            if not had_image:
-                self._image_id = None  # recovered image has a new ID
+            found = self.images.wait_ready(progress)
+            if self._image_id not in (None, found):
+                self._manifest_exact = False  # recovered or replaced under the same tag: read the lists again
+            self._image_id = found
 
             log("iniciando container do SIGAA MCP sob demanda...")
             started = time.monotonic()
@@ -523,6 +582,7 @@ class LazyProxy:
                 backend.stop()
                 raise RuntimeError(f"falha no initialize do backend: {resp.get('error')}")
             backend.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            backend.ready = True
             with self._state_lock:
                 self.backend_ready = True
                 self._backend_init_params = self.client_init_params
@@ -642,7 +702,7 @@ class LazyProxy:
             return
 
         with self._state_lock:
-            self._inflight.add(json.dumps(msg_id))
+            self._inflight[json.dumps(msg_id)] = None
         threading.Thread(target=self._forward, args=(msg,), daemon=True).start()
 
     def _forward(self, msg: dict) -> None:
@@ -666,6 +726,8 @@ class LazyProxy:
             self._ensure_backend(progress)
             with self._state_lock:
                 backend = self.backend
+                if backend is not None:
+                    self._inflight[json.dumps(msg_id)] = backend
             if backend is None:
                 raise RuntimeError("o container encerrou logo após iniciar")
             backend.send(msg)
@@ -673,7 +735,7 @@ class LazyProxy:
             key = json.dumps(msg_id)
             with self._state_lock:
                 pending = key in self._inflight  # the exit handler may already have answered it
-                self._inflight.discard(key)
+                self._inflight.pop(key, None)
             log(f"falha ao encaminhar {msg.get('method')}: {exc}")
             if pending:
                 self._error(msg_id, -32603, f"Servidor SIGAA indisponível (Docker): {exc}")

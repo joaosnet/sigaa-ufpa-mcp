@@ -30,13 +30,19 @@ from sigaa_mcp.flows.frequencia import (
     consultar_frequencia_turmas_flow,
 )
 from sigaa_mcp.flows.perfil import trocar_imagem_perfil_flow
-from sigaa_mcp.flows.turma_virtual import baixar_arquivos_turmas_flow, ler_turmas_virtuais_flow
+from sigaa_mcp.flows.turma_virtual import (
+    baixar_arquivos_turmas_flow,
+    ler_turmas_virtuais_flow,
+    listar_participantes_turmas_flow,
+)
 from sigaa_mcp.flows.turmas import (
     exportar_horarios_csv_flow,
     listar_atividades_pendentes_flow,
     listar_avisos_turmas_flow,
     listar_disciplinas_ofertadas_flow,
 )
+from sigaa_mcp.schemas import SecaoNaoLida
+from sigaa_mcp.semestre import Leitura, escolher_semestre
 from sigaa_mcp.session import AuthenticationRequiredError
 from sigaa_mcp.ui_components import (
     build_atestado_prefab_app,
@@ -54,7 +60,7 @@ from sigaa_mcp.ui_components import (
 
 
 def register_tools(mcp: FastMCP) -> None:
-    """Register all 13 model-facing SIGAA UFPA tools on the FastMCP server."""
+    """Register the model-facing SIGAA UFPA tools on the FastMCP server."""
 
     @mcp.tool(
         app=True,
@@ -122,39 +128,49 @@ def register_tools(mcp: FastMCP) -> None:
         incluir_frequencia_turma: bool = True,
         ctx: Context = CurrentContext(),
     ) -> ToolResult:
-        """Consulta o boletim oficial 'Minhas Notas' (conceitos E, B, R, I, S, avaliações, faltas e situação por semestre).
+        """Consulta o boletim oficial 'Minhas Notas' (conceitos E, B, R, I, S, avaliações, faltas e situação).
+
+        Padrão: só o semestre atual. `semestre`: AAAA.P (ex.: 2026.4) ou 'todos' para o histórico.
 
         ATENÇÃO às duas fontes de faltas: o campo `faltas` vem do BOLETIM (total consolidado, pode estar
         defasado durante o semestre). Com `incluir_frequencia_turma=True`, as disciplinas do semestre
-        consultado (ou do mais recente) recebem `frequencia_turma`, lida do Mapa de Frequências da turma
-        virtual — a fonte MAIS ATUALIZADA, com presenças, faltas, limite de faltas (25% da CH) e faltas
-        restantes. Sempre que `frequencia_turma` existir, use-a para responder sobre faltas atuais.
+        consultado (com 'todos', só as do mais recente) recebem `frequencia_turma`, lida do Mapa de
+        Frequências da turma virtual — a fonte MAIS ATUALIZADA, com presenças, faltas, limite de faltas
+        (25% da CH) e faltas restantes. Sempre que `frequencia_turma` existir, use-a para responder sobre
+        faltas atuais. O registro aula a aula está em `consultar_frequencia_turmas`.
         """
+        leitura = Leitura()
         try:
-            notas = await consultar_notas_frequencia_flow(semestre=semestre, ctx=ctx)
-            semestre_freq = (semestre or "").strip() or max((n.semestre for n in notas if n.semestre), default="")
+            todas = await consultar_notas_frequencia_flow(ctx=ctx)
+            escolha = escolher_semestre(semestre, [n.semestre for n in todas])
+            notas = [n for n in todas if escolha.aceita(n.semestre)]
+            semestre_freq = escolher_semestre(None, [n.semestre for n in notas]).usado
             if incluir_frequencia_turma and semestre_freq:
                 try:
-                    freqs = await consultar_frequencia_turmas_flow(semestre=semestre_freq, ctx=ctx)
+                    freqs = await consultar_frequencia_turmas_flow(semestre=semestre_freq, ctx=ctx, leitura=leitura)
                     anexar_frequencia_ao_boletim(notas, freqs)
                 except AuthenticationRequiredError:
                     raise
                 except Exception as exc:  # boletim still useful without live attendance
                     logger.warning(f"Frequência das turmas virtuais indisponível: {exc}")
-            payload = {
-                "semestre_filtro": semestre or "TODOS",
-                "total_disciplinas": len(notas),
-                "fontes_de_faltas": {
+                    leitura.nao_lido.append(SecaoNaoLida(turma="todas", secao="frequencia", motivo=str(exc)[:160]))
+            payload = {**Leitura(escolha, leitura.nao_lido).resumo(), "total_disciplinas": len(notas)}
+            if notas:
+                payload["fontes_de_faltas"] = {
                     "faltas": "Boletim 'Minhas Notas' (consolidado; pode estar defasado).",
                     "frequencia_turma": (
                         f"Mapa de Frequências da turma virtual (mais atualizado), anexado ao semestre {semestre_freq}."
-                        if incluir_frequencia_turma and semestre_freq
-                        else "Não consultado."
+                        if any(n.frequencia_turma for n in notas)
+                        else "Não anexado nesta consulta."
                     ),
-                },
-                "disciplinas": [n.model_dump(mode="json", exclude_none=True) for n in notas],
-            }
-            return build_dual_tool_result(payload, build_notas_prefab_app(notas, semestre))
+                }
+                payload["disciplinas"] = [
+                    n.model_dump(mode="json", exclude_none=True, exclude={"frequencia_turma": {"registros"}})
+                    for n in notas
+                ]
+            return build_dual_tool_result(
+                payload, build_notas_prefab_app(notas, None if escolha.todos else escolha.usado)
+            )
         except AuthenticationRequiredError as exc:
             return build_login_required_tool_result(str(exc))
 
@@ -182,23 +198,28 @@ def register_tools(mcp: FastMCP) -> None:
         As turmas vêm de 'Todas as Turmas Virtuais' (padrão: semestre mais recente), então funciona mesmo
         quando o portal mostra "Nenhuma turma neste semestre". `semestre` no formato AAAA.P ou 'todos'.
         """
+        leitura = Leitura()
         try:
             atividades = await listar_atividades_pendentes_flow(
-                incluir_concluidas=incluir_concluidas, semestre=semestre, disciplina_filtro=disciplina, ctx=ctx
+                incluir_concluidas=incluir_concluidas,
+                semestre=semestre,
+                disciplina_filtro=disciplina,
+                ctx=ctx,
+                leitura=leitura,
             )
             payload = {
-                "semestre": semestre or "mais recente",
+                **leitura.resumo(),
                 "incluir_concluidas": incluir_concluidas,
                 "total_atividades": len(atividades),
                 "atividades": [a.model_dump(mode="json") for a in atividades],
             }
-            if not atividades:
+            if not atividades and leitura.completa:
                 payload["observacao"] = (
-                    "Nenhuma tarefa, questionário ou avaliação cadastrada no painel do portal nem nas seções "
+                    "Nenhuma tarefa, questionário ou avaliação pendente no painel do portal nem nas seções "
                     "Tarefas/Questionários/Avaliações das turmas virtuais consultadas. Datas de provas também "
                     "costumam aparecer em notícias e tópicos de aula: use `ler_turma_virtual` para conferir."
                 )
-            return build_dual_tool_result(payload, build_atividades_prefab_app(atividades))
+            return build_dual_tool_result(payload, build_atividades_prefab_app(atividades, leitura.completa))
         except AuthenticationRequiredError as exc:
             return build_login_required_tool_result(str(exc))
 
@@ -252,6 +273,7 @@ def register_tools(mcp: FastMCP) -> None:
         quando o portal mostra "Nenhuma turma neste semestre". `semestre` no formato AAAA.P ou 'todos';
         `ler_texto=False` traz só título e data (mais rápido).
         """
+        leitura = Leitura()
         try:
             avisos = await listar_avisos_turmas_flow(
                 disciplina_filtro=disciplina_filtro,
@@ -259,9 +281,10 @@ def register_tools(mcp: FastMCP) -> None:
                 semestre=semestre,
                 ler_texto=ler_texto,
                 ctx=ctx,
+                leitura=leitura,
             )
             payload = {
-                "semestre": semestre or "mais recente",
+                **leitura.resumo(),
                 "disciplina_filtro": disciplina_filtro or "TODAS",
                 "total_avisos": len(avisos),
                 "avisos": [a.model_dump(mode="json") for a in avisos],
@@ -291,12 +314,13 @@ def register_tools(mcp: FastMCP) -> None:
         ctx: Context = CurrentContext(),
     ) -> ToolResult:
         """Lê o conteúdo das turmas virtuais (AVA): tópicos de aula com materiais, notícias (texto completo),
-        arquivos, referências, avaliações, tarefas e questionários — do semestre atual ou de semestres anteriores.
+        arquivos, referências, avaliações, tarefas e questionários. Padrão: semestre atual; 'todos' traz o histórico.
 
         `disciplina`: nome ou código (ex.: 'Sinais e Sistemas', 'EC01020'); sem ela, lê todas as turmas do semestre.
         `semestre`: AAAA.P (ex.: '2026.4') ou 'todos'; sem ele, usa o semestre mais recente das turmas encontradas.
         `secoes`: subconjunto de ["topicos", "noticias", "arquivos", "referencias", "avaliacoes", "tarefas",
-        "questionarios"] (padrão: todas). Também traz a 'Última Notícia' exibida na página da turma.
+        "questionarios", "participantes"] (padrão: todas, menos participantes). Também traz a 'Última Notícia'
+        exibida na página da turma.
         """
         try:
             conteudos = await ler_turmas_virtuais_flow(
@@ -306,13 +330,52 @@ def register_tools(mcp: FastMCP) -> None:
                 limite_noticias=limite_noticias,
                 ler_texto_noticias=ler_texto_noticias,
                 ctx=ctx,
+                leitura=(leitura := Leitura()),
             )
             payload = {
                 "disciplina": disciplina or "TODAS",
-                "semestre": semestre or "mais recente",
+                **leitura.resumo(),
                 "total_turmas": len(conteudos),
-                "turmas": [c.model_dump(mode="json", exclude_none=True) for c in conteudos],
+                "turmas": [c.model_dump(mode="json", exclude_none=True, exclude={"nao_lido"}) for c in conteudos],
             }
+            return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
+        except AuthenticationRequiredError as exc:
+            return build_login_required_tool_result(str(exc))
+
+    @mcp.tool(
+        output_schema=None,
+        tags={"turmas", "ava", "participantes"},
+        annotations=ToolAnnotations(
+            title="Listar Participantes das Turmas Virtuais",
+            readOnlyHint=True,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=True,
+        ),
+        timeout=600.0,
+    )
+    async def listar_participantes_turmas(
+        disciplina: Optional[str] = None,
+        semestre: Optional[str] = None,
+        papel: Optional[str] = None,
+        incluir_por_turma: bool = False,
+        ctx: Context = CurrentContext(),
+    ) -> ToolResult:
+        """Lista os participantes das turmas virtuais (colegas, docentes e monitores), sem repetir quem está em várias.
+
+        `disciplina`: nome ou código (ex.: 'Sinais e Sistemas', 'EC01020'); sem ela, lê todas as turmas do semestre.
+        `semestre`: AAAA.P (ex.: '2026.4') ou 'todos', que varre o histórico; sem ele, usa o mais recente.
+        `papel`: 'discente', 'docente' ou 'monitor'; sem ele, traz todos.
+        `incluir_por_turma`: traz também a lista de cada turma.
+        """
+        try:
+            payload = await listar_participantes_turmas_flow(
+                disciplina=disciplina,
+                semestre=semestre,
+                papel=papel,
+                incluir_por_turma=incluir_por_turma,
+                ctx=ctx,
+            )
             return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
         except AuthenticationRequiredError as exc:
             return build_login_required_tool_result(str(exc))
@@ -379,7 +442,7 @@ def register_tools(mcp: FastMCP) -> None:
             idempotentHint=True,
             openWorldHint=True,
         ),
-        timeout=150.0,
+        timeout=600.0,
     )
     async def consultar_frequencia_turmas(
         disciplina: Optional[str] = None,
@@ -389,18 +452,22 @@ def register_tools(mcp: FastMCP) -> None:
         """Lê o Mapa de Frequências de cada turma virtual — a fonte MAIS ATUALIZADA de faltas (o boletim pode estar defasado).
 
         Retorna presenças, aulas ministradas, faltas, % de frequência, limite de faltas (25% das aulas da CH),
-        faltas restantes, alerta de risco e o registro aula a aula. Sem filtros, usa o semestre mais recente.
-        `disciplina` aceita nome ou código; `semestre` no formato AAAA.P (ex.: 2026.2).
+        faltas restantes, alerta de risco e o registro aula a aula. `disciplina` aceita nome ou código.
+        Padrão: só o semestre atual. `semestre`: AAAA.P (ex.: 2026.2) ou 'todos' para o histórico (demora
+        cerca de 5 segundos por turma).
         """
+        leitura = Leitura()
         try:
             freqs = await consultar_frequencia_turmas_flow(
-                disciplina_filtro=disciplina, semestre=semestre, ctx=ctx
+                disciplina_filtro=disciplina, semestre=semestre, ctx=ctx, leitura=leitura
             )
             payload = {
                 "fonte": "Mapa de Frequências da turma virtual (SIGAA AVA)",
+                **leitura.resumo(),
                 "total_turmas": len(freqs),
                 "turmas_em_risco": [f.disciplina for f in freqs if f.em_risco],
-                "turmas": [f.model_dump(mode="json") for f in freqs],
+                # Without a reading the counters are only defaults: zeros that would pass for real ones.
+                "turmas": [f.model_dump(mode="json", exclude_defaults=bool(f.erro)) for f in freqs],
             }
             return ToolResult(content=[TextContent(type="text", text=serialize_summary_json(payload))])
         except AuthenticationRequiredError as exc:

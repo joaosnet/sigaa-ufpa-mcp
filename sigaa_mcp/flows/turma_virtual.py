@@ -1,5 +1,5 @@
 """Read the content of SIGAA Turmas Virtuais (AVA): tópicos de aula, notícias, arquivos, referências,
-avaliações, tarefas and questionários.
+avaliações, tarefas, questionários and participantes.
 
 Turmas are always resolved through 'Todas as Turmas Virtuais' (``/sigaa/portais/discente/turmas.jsf``)
 instead of the Portal do Discente card, which shows "Nenhuma turma neste semestre" outside the
@@ -14,13 +14,13 @@ import re
 import unicodedata
 from email.message import Message
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 from urllib.parse import unquote
 
 from loguru import logger
 from playwright.async_api import Page
 
-from sigaa_mcp.auth import ensure_authenticated_portal
+from sigaa_mcp.auth import AuthenticationRequiredError, _is_login_screen, ensure_authenticated_portal
 from sigaa_mcp.config import settings
 from sigaa_mcp.flows.academico import _report
 from sigaa_mcp.flows.frequencia import _TODAS_TURMAS_PATH, _abrir_turma_virtual
@@ -34,23 +34,30 @@ from sigaa_mcp.parsers import (
 from sigaa_mcp.parsers_ava import (
     parse_ava_arquivos_html,
     parse_ava_noticia_view_html,
+    parse_ava_participantes_html,
     parse_ava_referencias_html,
     parse_ava_topicos_html,
     parse_ava_ultima_noticia_html,
+    ava_secao_vazia,
 )
+from sigaa_mcp.rede import abrir_pagina
+from sigaa_mcp.semestre import Leitura, escolher_semestre
 from sigaa_mcp.schemas import (
+    SecaoNaoLida,
     ArquivoBaixado,
     ArquivoTurma,
     AtividadePendente,
     AvisoTurma,
     ConteudoTurmaVirtual,
+    ParticipanteTurma,
     TurmaHistorica,
 )
 from sigaa_mcp.session import SigaaSessionManager, session_manager
 
 _PORTAL_PATH = "/sigaa/verPortalDiscente.do"
 
-SECOES_TURMA = ("topicos", "noticias", "arquivos", "referencias", "avaliacoes", "tarefas", "questionarios")
+_SECOES_PADRAO = ("topicos", "noticias", "arquivos", "referencias", "avaliacoes", "tarefas", "questionarios")
+SECOES_TURMA = (*_SECOES_PADRAO, "participantes")  # participantes: only when asked, it is one more page
 _MENU = {
     "noticias": ("notícias", "noticias"),
     "arquivos": ("arquivos",),
@@ -58,19 +65,27 @@ _MENU = {
     "avaliacoes": ("avaliações", "avaliacoes"),
     "tarefas": ("tarefas",),
     "questionarios": ("questionários", "questionarios"),
+    "participantes": ("participantes",),
 }
 _TIPO_ATIVIDADE = {"avaliacoes": "Avaliação", "tarefas": "Tarefa", "questionarios": "Questionário"}
+_PAPEIS = {
+    "discente": ("discente", "alun", "colega"),
+    "docente": ("docente", "profess"),
+    "monitor": ("monitor", "tutor"),
+}
 
 
 def selecionar_turmas(
     todas: list[TurmaHistorica],
     disciplina: Optional[str] = None,
     semestre: Optional[str] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[TurmaHistorica]:
     """Pick turmas by discipline/semester.
 
     - ``semestre`` = 'AAAA.P' → that semester; 'todos' → every semester.
     - no ``semestre`` → most recent semester among the matches (so 'Circuitos' taken 3× → the latest one).
+    - ``leitura`` → receives the semester that was really used.
     """
     filtro = normalize_text(disciplina) if disciplina else ""
     candidatas = [
@@ -78,36 +93,49 @@ def selecionar_turmas(
         for t in todas
         if not filtro or filtro in normalize_text(t.disciplina) or filtro == normalize_text(t.codigo)
     ]
-    sem = (semestre or "").strip()
-    if sem.lower() in {"todos", "todas", "all", "*"}:
-        return candidatas
-    if sem:
-        return [t for t in candidatas if t.semestre == sem]
-    semestres = [t.semestre for t in candidatas if t.semestre]
-    if not semestres:
-        return candidatas
-    ultimo = max(semestres)
-    return [t for t in candidatas if t.semestre == ultimo]
+    escolha = escolher_semestre(semestre, [t.semestre for t in candidatas])
+    if leitura is not None:
+        leitura.escolha = escolha
+    return [t for t in candidatas if escolha.aceita(t.semestre)]
 
 
-async def carregar_todas_turmas_unlocked(page: Page) -> list[TurmaHistorica]:
-    await page.goto(
-        f"{settings.base_url}{_TODAS_TURMAS_PATH}",
-        wait_until="domcontentloaded",
-        timeout=settings.browser_timeout_ms,
-    )
-    return parse_todas_turmas_html(await page.content())
+async def carregar_todas_turmas_unlocked(
+    page: Page, session: Optional[SigaaSessionManager] = None
+) -> list[TurmaHistorica]:
+    """Load 'Todas as Turmas Virtuais'. Caller holds ``session.lock``.
+
+    With an expired session SIGAA answers with the login screen, which has no turma at all: log in
+    again once instead of reporting an empty list.
+    """
+    for tentativa in range(2):
+        await abrir_pagina(page, _TODAS_TURMAS_PATH)
+        html = await page.content()
+        if not _is_login_screen(page.url, html):
+            return parse_todas_turmas_html(html)
+        if tentativa == 0:
+            page = await ensure_authenticated_portal(session=session)
+    raise RuntimeError("O SIGAA voltou para a tela de login ao abrir 'Todas as Turmas Virtuais'.")
 
 
 async def _ir_para_secao(page: Page, turma: TurmaHistorica, secao: str) -> bool:
-    """Click an AVA left-menu entry; reopen the turma once if the menu is gone."""
-    for attempt in range(2):
-        for kw in _MENU[secao]:
-            if await _click_ava_menu_item(page, kw):
-                return True
-        if attempt == 0 and not await _abrir_turma_virtual(page, turma.front_end_id):
-            return False
-    return False
+    """Click an AVA left-menu entry; False when this turma does not have it.
+
+    Reopen the turma once if its menu is gone or the section does not load; a second failure raises.
+    """
+    for tentativa in range(2):
+        try:
+            for kw in _MENU[secao]:
+                if await _click_ava_menu_item(page, kw):
+                    return True
+            if await page.locator("#formMenu").count():
+                return False
+        except Exception as exc:
+            if tentativa:
+                raise
+            logger.debug(f"Reabrindo a turma para ler '{secao}': {exc}")
+        if tentativa == 0 and not await _abrir_turma_virtual(page, turma.front_end_id):
+            raise RuntimeError("A turma virtual não reabriu.")
+    raise RuntimeError("A página da turma virtual veio sem o menu.")
 
 
 async def _ler_noticias_unlocked(
@@ -115,6 +143,7 @@ async def _ler_noticias_unlocked(
     turma: TurmaHistorica,
     limite: int,
     ler_texto: bool,
+    falhou: Callable[[str, str], None],
 ) -> list[AvisoTurma]:
     noticias = parse_ava_noticias_html(await page.content(), disciplina=turma.disciplina, semestre=turma.semestre)
     noticias = noticias[: max(0, limite)]
@@ -125,28 +154,34 @@ async def _ler_noticias_unlocked(
     for idx, noticia in enumerate(noticias):
         try:
             if idx > 0 and not await _ir_para_secao(page, turma, "noticias"):
-                break
+                raise RuntimeError("a lista de notícias não reabriu")
             links = page.locator("table.listing a:has(img[title='Visualizar'])")
             if idx >= await links.count():
-                break
+                raise RuntimeError("a lista não tem o link 'Visualizar' deste aviso")
             async with page.expect_navigation(wait_until="domcontentloaded", timeout=settings.browser_timeout_ms):
                 await links.nth(idx).click()
-            titulo, data, texto = parse_ava_noticia_view_html(await page.content())
+            html = await page.content()
+            if _is_login_screen(page.url, html):
+                raise RuntimeError("a sessão do SIGAA expirou")
+            titulo, data, texto = parse_ava_noticia_view_html(html)
             noticia.conteudo = texto or noticia.conteudo
             if data:
                 noticia.data = data
             if titulo:
                 noticia.titulo = titulo
+        except AuthenticationRequiredError:
+            raise
         except Exception as exc:
-            logger.debug(f"Não foi possível abrir a notícia '{noticia.titulo}': {exc}")
-            noticia.conteudo = ""
+            logger.warning(f"Não foi possível abrir a notícia '{noticia.titulo}': {exc}")
+            noticia.conteudo = ""  # the list page puts the title here, which would pass for the text
+            falhou("noticias", f"Texto de '{noticia.titulo}': {str(exc)[:160]}")
     return noticias
 
 
 async def ler_turma_unlocked(
     page: Page,
     turma: TurmaHistorica,
-    secoes: Iterable[str] = SECOES_TURMA,
+    secoes: Iterable[str] = _SECOES_PADRAO,
     limite_noticias: int = 5,
     ler_texto_noticias: bool = True,
 ) -> ConteudoTurmaVirtual:
@@ -154,8 +189,21 @@ async def ler_turma_unlocked(
     conteudo = ConteudoTurmaVirtual(
         semestre=turma.semestre, codigo=turma.codigo, disciplina=turma.disciplina, turma=turma.turma
     )
-    if not await _abrir_turma_virtual(page, turma.front_end_id):
-        conteudo.erros.append("Turma virtual não encontrada em 'Todas as Turmas'.")
+
+    def falhou(secao: str, motivo: str) -> None:
+        conteudo.nao_lido.append(SecaoNaoLida(turma=turma.disciplina, secao=secao, motivo=motivo))
+
+    try:
+        aberta = await _abrir_turma_virtual(page, turma.front_end_id)
+        motivo = "Turma virtual não encontrada em 'Todas as Turmas'."
+    except AuthenticationRequiredError:
+        raise
+    except Exception as exc:
+        logger.warning(f"Falha ao abrir a turma virtual de {turma.disciplina}: {exc}")
+        aberta, motivo = False, str(exc)[:160]
+    if not aberta:
+        conteudo.erros.append(motivo)
+        falhou("todas", motivo)
         return conteudo
 
     principal_html = await page.content()
@@ -175,21 +223,32 @@ async def ler_turma_unlocked(
                 conteudo.erros.append(f"Seção '{secao}' indisponível nesta turma.")
                 continue
             html = await page.content()
+            if ava_secao_vazia(html):
+                conteudo.secoes_vazias.append(secao)
             if secao == "noticias":
-                conteudo.noticias = await _ler_noticias_unlocked(page, turma, limite_noticias, ler_texto_noticias)
+                conteudo.noticias = await _ler_noticias_unlocked(
+                    page, turma, limite_noticias, ler_texto_noticias, falhou
+                )
             elif secao == "arquivos":
                 conteudo.arquivos = parse_ava_arquivos_html(html)
             elif secao == "referencias":
                 conteudo.referencias = parse_ava_referencias_html(html)
+            elif secao == "participantes":
+                conteudo.participantes = parse_ava_participantes_html(html)
+                if not conteudo.participantes:  # every turma has a teacher
+                    raise RuntimeError("a página de participantes veio sem nenhum nome")
             else:
                 itens = parse_ava_atividades_html(html, disciplina=turma.disciplina, tipo=_TIPO_ATIVIDADE[secao])
                 for it in itens:
                     it.semestre = turma.semestre
                 setattr(conteudo, secao, itens)
             conteudo.secoes_lidas.append(secao)
+        except AuthenticationRequiredError:
+            raise
         except Exception as exc:
             logger.warning(f"Falha ao ler '{secao}' de {turma.disciplina}: {exc}")
             conteudo.erros.append(f"{secao}: {str(exc)[:160]}")
+            falhou(secao, str(exc)[:160])
     return conteudo
 
 
@@ -202,14 +261,25 @@ async def ler_turmas_virtuais_flow(
     limite_turmas: int = 10,
     ctx: Any = None,
     session: Optional[SigaaSessionManager] = None,
+    leitura: Optional[Leitura] = None,
 ) -> list[ConteudoTurmaVirtual]:
     """Read tópicos, notícias, arquivos, referências, avaliações, tarefas and questionários of turmas virtuais."""
     mgr = session or session_manager
-    wanted = [s for s in (secoes or SECOES_TURMA) if s in SECOES_TURMA] or list(SECOES_TURMA)
+    wanted = [s for s in (secoes or _SECOES_PADRAO) if s in SECOES_TURMA] or list(_SECOES_PADRAO)
     async with mgr.lock:
         page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
-        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre)
-        selecionadas = selecionadas[: max(1, limite_turmas)]
+        leitura = leitura or Leitura()
+        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre, leitura)
+        limite = max(1, limite_turmas)
+        if len(selecionadas) > limite:
+            leitura.nao_lido.append(
+                SecaoNaoLida(
+                    turma=f"{len(selecionadas) - limite} turmas",
+                    secao="todas",
+                    motivo=f"Limite de {limite} turmas por consulta: filtre por `disciplina` ou `semestre`.",
+                )
+            )
+        selecionadas = selecionadas[:limite]
         resultados: list[ConteudoTurmaVirtual] = []
         for idx, turma in enumerate(selecionadas):
             await _report(ctx, idx + 1, len(selecionadas) + 1, f"Lendo turma virtual {turma.disciplina} ({turma.semestre})...")
@@ -218,7 +288,7 @@ async def ler_turmas_virtuais_flow(
                     page, turma, wanted, limite_noticias=limite_noticias, ler_texto_noticias=ler_texto_noticias
                 )
             )
-        await page.goto(f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms)
+        leitura.nao_lido.extend(n for c in resultados for n in c.nao_lido)
         return resultados
 
 
@@ -379,9 +449,7 @@ async def baixar_arquivos_turmas_flow(
                     json.dumps([r.model_dump(mode="json") for r in da_turma], ensure_ascii=False, indent=2),
                     encoding="utf-8",
                 )
-        await page.goto(
-            f"{settings.base_url}{_PORTAL_PATH}", wait_until="domcontentloaded", timeout=settings.browser_timeout_ms
-        )
+        await abrir_pagina(page, _PORTAL_PATH)
     return resultados
 
 
@@ -415,3 +483,113 @@ def consolidar_atividades(
     for c in conteudos:
         todas.extend(c.tarefas + c.questionarios + c.avaliacoes)
     return _dedup(todas, lambda a: (normalize_text(a.disciplina), normalize_text(a.tipo), normalize_text(a.titulo)))
+
+
+def normalizar_papel(papel: Optional[str]) -> str:
+    """'alunos' → 'discente', 'professores' → 'docente', 'tutor' → 'monitor'; blank or 'todos' → '' (everyone)."""
+    texto = normalize_text(papel or "").lower()
+    if not texto or texto.startswith("tod"):
+        return ""
+    for nome, inicios in _PAPEIS.items():
+        if texto.startswith(inicios):
+            return nome
+    raise ValueError(f"`papel` desconhecido: '{papel}'. Use 'discente', 'docente', 'monitor' ou 'todos'.")
+
+
+def consolidar_participantes(
+    por_turma: list[dict[str, Any]],
+    papel: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """Deduplicate participants across turmas while keeping every shared discipline/semester."""
+    papel_norm = normalizar_papel(papel)
+    idx: dict[tuple[str, str], dict[str, Any]] = {}
+    for t in por_turma:
+        tag_turma = f"{t.get('semestre', '')} - {t.get('codigo', '')} - {t.get('disciplina', '')}".strip(" -")
+        for p in t.get("participantes", []):
+            p_dict = p.model_dump(mode="json") if isinstance(p, ParticipanteTurma) else dict(p)
+            p_papel = (p_dict.get("papel") or "discente").lower()
+            if papel_norm and p_papel != papel_norm:
+                continue
+            key = (p_papel, normalize_text(p_dict.get("nome", "")))
+            if not key[1]:
+                continue
+            entry = idx.get(key)
+            if entry is None:
+                entry = {
+                    "nome": p_dict.get("nome", ""),
+                    "papel": p_papel,
+                    "curso": p_dict.get("curso", ""),
+                    "departamento": p_dict.get("departamento", ""),
+                    "matricula": p_dict.get("matricula", ""),
+                    "email": p_dict.get("email", ""),
+                    "turmas": [],
+                }
+                idx[key] = entry
+            else:
+                for fld in ("curso", "departamento", "matricula", "email"):
+                    if not entry[fld] and p_dict.get(fld):
+                        entry[fld] = p_dict[fld]
+            if tag_turma and tag_turma not in entry["turmas"]:
+                entry["turmas"].append(tag_turma)
+
+    out = sorted(idx.values(), key=lambda x: (-len(x["turmas"]), normalize_text(x["nome"])))
+    for item in out:
+        item["total_turmas_em_comum"] = len(item["turmas"])
+    return out
+
+
+async def listar_participantes_turmas_flow(
+    disciplina: Optional[str] = None,
+    semestre: Optional[str] = None,
+    papel: Optional[str] = None,
+    incluir_por_turma: bool = False,
+    ctx: Any = None,
+    session: Optional[SigaaSessionManager] = None,
+) -> dict[str, Any]:
+    """Read 'Participantes' (docentes and discentes) across selected turmas virtuais."""
+    papel = normalizar_papel(papel)  # a wrong value fails before any page is opened
+    mgr = session or session_manager
+    leitura = Leitura()
+    por_turma: list[dict[str, Any]] = []
+    async with mgr.lock:
+        page = await ensure_authenticated_portal(ctx=ctx, session=mgr)
+        selecionadas = selecionar_turmas(await carregar_todas_turmas_unlocked(page), disciplina, semestre, leitura)
+        for idx, turma in enumerate(selecionadas):
+            await _report(
+                ctx,
+                idx + 1,
+                len(selecionadas) + 1,
+                f"Lendo participantes de {turma.disciplina} ({turma.semestre})...",
+            )
+            conteudo = await ler_turma_unlocked(page, turma, ["participantes"])
+            # Without the menu entry there is only ``erros``: every turma has people, so that is not "empty" either.
+            leitura.nao_lido.extend(
+                conteudo.nao_lido
+                or [SecaoNaoLida(turma=turma.disciplina, secao="participantes", motivo=e) for e in conteudo.erros]
+            )
+            if not conteudo.participantes:
+                continue
+            por_turma.append(
+                {
+                    "semestre": turma.semestre,
+                    "codigo": turma.codigo,
+                    "disciplina": turma.disciplina,
+                    "turma": turma.turma,
+                    "total_participantes": len(conteudo.participantes),
+                    "participantes": [p.model_dump(mode="json") for p in conteudo.participantes],
+                }
+            )
+
+    unicos = consolidar_participantes(por_turma, papel=papel)
+    payload: dict[str, Any] = {
+        "disciplina": disciplina or "TODAS",
+        **leitura.resumo(),
+        "papel_filtro": papel or "todos",
+        "total_turmas_consultadas": len(selecionadas),
+        "total_turmas_lidas": len(por_turma),
+        "total_participantes_unicos": len(unicos),
+        "participantes_unicos": unicos,
+    }
+    if incluir_por_turma:
+        payload["por_turma"] = por_turma
+    return payload

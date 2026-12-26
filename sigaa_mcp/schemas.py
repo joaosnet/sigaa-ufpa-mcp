@@ -224,6 +224,14 @@ class ArquivoBaixado(BaseModel):
     erro: str = ""
 
 
+class SecaoNaoLida(BaseModel):
+    """Seção que o SIGAA não entregou: a resposta está incompleta, não vazia."""
+
+    turma: str = ""
+    secao: str = Field(default="", description="Seção da turma virtual ou 'todas'")
+    motivo: str = ""
+
+
 class ReferenciaTurma(BaseModel):
     """Referência bibliográfica/link listado em 'Referências' da turma virtual."""
 
@@ -231,6 +239,20 @@ class ReferenciaTurma(BaseModel):
     tipo: str = ""
     url: str = ""
     topico: str = ""
+
+
+class ParticipanteTurma(BaseModel):
+    """Participante (docente, discente ou monitor) listado em 'Participantes' da turma virtual."""
+
+    nome: str
+    papel: str = "discente"
+    curso: str = ""
+    departamento: str = ""
+    formacao: str = ""
+    matricula: str = ""
+    usuario: str = ""
+    email: str = ""
+    turma: str = ""
 
 
 class ConteudoTurmaVirtual(BaseModel):
@@ -248,8 +270,14 @@ class ConteudoTurmaVirtual(BaseModel):
     avaliacoes: list[AtividadePendente] = Field(default_factory=list)
     tarefas: list[AtividadePendente] = Field(default_factory=list)
     questionarios: list[AtividadePendente] = Field(default_factory=list)
+    participantes: list[ParticipanteTurma] = Field(default_factory=list)
     secoes_lidas: list[str] = Field(default_factory=list)
     erros: list[str] = Field(default_factory=list)
+
+    nao_lido: list[SecaoNaoLida] = Field(default_factory=list)
+    secoes_vazias: list[str] = Field(
+        default_factory=list, exclude=True, description="Seções em que o SIGAA diz que não há itens"
+    )
 
 
 class DisciplinaOfertada(BaseModel):
