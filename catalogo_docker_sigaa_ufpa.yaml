@@ -52,6 +52,10 @@ registry:
       - name: consultar_frequencia_turmas
       - name: comparar_disciplina_semestres
       - name: ler_turma_virtual
+      - name: listar_participantes_turmas
+      - name: baixar_arquivos_turma
+      - name: consultar_novidades
+      - name: consultar_diploma
       - name: trocar_imagem_perfil
       - name: reiniciar_sessao
       - name: encerrar_sessao
