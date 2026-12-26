@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from sigaa_mcp import session
 from sigaa_mcp.config import settings
 from sigaa_mcp.session import SigaaSessionManager
 
@@ -63,3 +64,42 @@ async def test_idle_disabled(monkeypatch):
         assert mgr._idle_task is None
     finally:
         await mgr.close()
+
+
+async def test_close_in_the_middle_of_idle_shutdown_does_not_hang(monkeypatch):
+    """The proxy stops the container at the same 300s limit, so close() can arrive mid-shutdown."""
+    monkeypatch.setattr(settings, "browser_idle_timeout_s", 0.1)
+    mgr = SigaaSessionManager()
+    stopping = asyncio.Event()
+    async with mgr.lock:
+        await mgr.ensure_browser_page()
+        real_stop = mgr._playwright.stop
+
+        async def stop():
+            stopping.set()
+            await real_stop()
+
+        mgr._playwright.stop = stop
+    await asyncio.wait_for(stopping.wait(), 10)
+    await asyncio.wait_for(mgr.close(), session.CLOSE_STEP_TIMEOUT_S - 0.5)
+    assert not mgr.browser_running
+
+
+async def test_close_gives_up_on_a_step_that_never_answers(monkeypatch):
+    monkeypatch.setattr(session, "CLOSE_STEP_TIMEOUT_S", 0.05)
+    stopped = []
+
+    class Stuck:
+        async def close(self):
+            await asyncio.Event().wait()
+
+    class Driver:
+        async def stop(self):
+            stopped.append(True)
+
+    mgr = SigaaSessionManager()
+    mgr._page = mgr._context = mgr._browser = Stuck()
+    mgr._playwright = Driver()
+    await asyncio.wait_for(mgr.close(), 2)
+    assert stopped == [True]
+    assert not mgr.browser_running
