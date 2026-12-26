@@ -34,6 +34,9 @@ docker compose up -d --build
 ### Configurar el Cliente MCP (`mcp_config.json`)
 
 **Bajo demanda (proxy liviano — ningún contenedor mientras está inactivo):**
+
+Reemplace `/ruta/absoluta/a/sigaa-ufpa-mcp` por la ruta de su clon. El fragmento pasa `--env-file`, y `docker run` se niega a iniciar cuando ese archivo no existe; créelo una vez aunque quede vacío: `touch .env` en la raíz del repositorio ([variables opcionales](docs/es.md#variables-opcionales-env-y-pruebas)).
+
 ```json
 {
   "mcpServers": {
